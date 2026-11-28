@@ -1,6 +1,6 @@
 import '../env';
 import * as bcrypt from 'bcryptjs';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { createDb } from './db';
 import { users } from './schema';
 // Uso (con el sistema detenido):
@@ -17,7 +17,7 @@ import { users } from './schema';
   }
   if (username === '--rename' || username === '--fullname') {
     const [, who, value] = process.argv.slice(2); if (!who || !value) { console.error('Faltan datos.'); process.exit(1); }
-    const db = await createDb(process.env.DATABASE_URL ?? 'pglite://memory'); const [u] = await db.select().from(users).where(eq(users.username, who.trim().toLowerCase()));
+    const db = await createDb(process.env.DATABASE_URL ?? 'pglite://memory'); const [u] = await db.select().from(users).where(sql`lower(${users.username}) = ${who.trim().toLowerCase()}`);
     if (!u) { console.error(`No existe el usuario "${who}".`); process.exit(1); }
     if (username === '--fullname') {
       if (value.trim().length < 2) { console.error('El nombre es demasiado corto.'); process.exit(1); }
@@ -31,8 +31,8 @@ import { users } from './schema';
   if (!username || !password) { console.error('Uso: npm run reset-password -- <usuario> <clave nueva>'); process.exit(1); }
   if (password.length < 10) { console.error('La clave debe tener al menos 10 caracteres.'); process.exit(1); }
   const db = await createDb(process.env.DATABASE_URL ?? 'pglite://memory');
-  const [u] = await db.select().from(users).where(eq(users.username, username.trim().toLowerCase()));
+  const [u] = await db.select().from(users).where(sql`lower(${users.username}) = ${username.trim().toLowerCase()}`);
   if (!u) { console.error(`No existe el usuario "${username}".`); process.exit(1); }
-  await db.update(users).set({ passwordHash: await bcrypt.hash(password, 12), active: true, failedLogins: 0, lockedUntil: null, resetHash: null, resetExpires: null }).where(eq(users.id, u.id));
+  await db.update(users).set({ username: u.username.toLowerCase(), passwordHash: await bcrypt.hash(password, 12), active: true, failedLogins: 0, lockedUntil: null, resetHash: null, resetExpires: null }).where(eq(users.id, u.id));
   console.log(`Listo: la clave de "${u.username}" fue cambiada y el usuario quedó activo y desbloqueado.`); process.exit(0);
 })();

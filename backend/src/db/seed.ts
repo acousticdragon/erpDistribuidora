@@ -19,6 +19,7 @@ export async function seedBase(db: Db, o: SeedBase) {
     await db.insert(rolePermissions).values(def.permissions.map((c) => ({ roleId: r.id, permissionId: pid.get(c)! })));
   }
   const [adminRole] = await db.select().from(roles).where(and(eq(roles.companyId, company.id), eq(roles.name, 'Administrador')));
+  o = { ...o, adminUsername: o.adminUsername.trim().toLowerCase() }; // el login siempre busca en minúsculas
   let [admin] = await db.select().from(users).where(eq(users.username, o.adminUsername));
   if (!admin) {
     [admin] = await db.insert(users).values({ companyId: company.id, username: o.adminUsername, fullName: 'Administrador', passwordHash: await bcrypt.hash(o.adminPassword, 12) }).returning();
