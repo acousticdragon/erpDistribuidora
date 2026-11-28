@@ -1,4 +1,4 @@
-# Arquitectura y decisiones (fases 1 a 13)
+# Arquitectura y decisiones (fases 1 a 13 y 15)
 
 ## Visión general
 Monolito modular: **NestJS 10 + Drizzle ORM + PostgreSQL** (o PGlite para instalaciones chicas y pruebas). El front es una **PWA React + Vite** que el mismo backend sirve (`WEB_DIST`). Todo el negocio vive en `backend/src/<módulo>`; la base se migra sola al arrancar (`backend/drizzle`).
@@ -44,9 +44,11 @@ Monolito modular: **NestJS 10 + Drizzle ORM + PostgreSQL** (o PGlite para instal
 
 **13 – Comunicaciones.** Registro único de mensajes (`messages`) con canal Mail o WhatsApp, destinatario, estado, intentos y error. *Mail*: SMTP configurable por empresa (clave cifrada con AES-256-GCM derivada de `JWT_SECRET`); los pendientes se envían cada 30 s y al instante al enviar, con hasta 5 intentos; sin configurar quedan pendientes con el motivo. *WhatsApp*: no hay conexión con WhatsApp Business, así que queda `MANUAL` con enlace `wa.me` (números argentinos normalizados) y se confirma a mano. *Plantillas* simples con variables. *Usos*: mensajes a clientes/proveedores, aviso de retiros de producto, códigos de invitación y recupero del portal (opcional por mail) y recuperación de contraseña del personal (código de 8 caracteres, 1 hora, respuesta idéntica exista o no el usuario). Permisos `comunicaciones.ver/enviar/gestionar`.
 
-## Limitaciones conocidas (a resolver en próximas fases)
+**15 – Empaquetado y operación.** `backend/.env` se carga solo (sin depender de la consola). Falla al iniciar si `JWT_SECRET` falta o es débil. *Respaldos*: PGlite → copia comprimida de la carpeta de datos (`dumpDataDir`); PostgreSQL → `pg_dump`; uno automático por día, retención configurable, `scripts/restaurar.js`. *Controles*: `/api/health` (público) y `/api/system/integrity` (asientos cuadrados, stock vs lotes, stock vs movimientos, lotes negativos, ventas sin renglones). *Prueba de recorrido completo* (`test/integral.spec.ts`): compra con frío → ventas con FEFO → entrega parcial → cobro → comprobante → calidad → contabilidad cuadrada e idempotente → reportes consistentes → integridad. Instaladores `instalar.bat`/`iniciar.bat`, `Dockerfile` y `docker-compose.yml` con PostgreSQL.
+
+## Limitaciones conocidas
 - Dispositivos: **no hay adaptadores de KRETZ ni Systel CuoraMax** (se necesita modelo/firmware y el protocolo oficial; no se inventan). Solo simulador y carga manual. El formato `2+PLU(6)+gramos(5)+verificador` es un supuesto hasta probar etiquetas reales. Impresoras (ESC/POS, ZPL, etc.), cajones, visores y lectores quedan registrables pero sin controladores: la etiqueta se imprime por el navegador. Sin QR/GS1 todavía. Los precios hacia Systel por Qendra esperan el formato de intercambio.
-- Portal: no hay envío de mails ni WhatsApp (avisos solo dentro del portal; códigos de alta y recupero se entregan a mano) hasta la fase 13; el estado "En preparación" no existe porque el depósito hoy solo marca Preparada; el portal no funciona sin conexión; las fotos de producto viven en la base (para catálogos grandes conviene moverlas a un almacenamiento de archivos).
+- Portal: los avisos son dentro del portal y los códigos de alta y recupero pueden enviarse por mail (si el cliente tiene email) o entregarse a mano; el estado "En preparación" no existe porque el depósito hoy solo marca Preparada; el portal no funciona sin conexión; las fotos de producto viven en la base (para catálogos grandes conviene moverlas a un almacenamiento de archivos).
 - Portal: el directorio de contactos por cliente existe (y se edita desde el portal y desde la API interna) pero todavía no hay mapa ni vista de directorio para el personal (Parte 42).
 - La contabilidad recorre todos los documentos en cada actualización; para volúmenes grandes habrá que hacerla incremental.
 - Todas las cuentas bancarias se contabilizan en una sola cuenta "Bancos"; los ajustes manuales de cuenta corriente de clientes no generan asiento.
@@ -55,9 +57,10 @@ Monolito modular: **NestJS 10 + Drizzle ORM + PostgreSQL** (o PGlite para instal
 - Sin conexión no se pueden cobrar cheques ni abrir cajas: solo ventas, visitas, entregas y respuestas a sugerencias.
 - El optimizador no considera ventanas horarias de recepción ni tráfico (el servidor de rutas OSRM se decide al final del proyecto).
 - No hay autenticación en dos pasos; la recuperación de contraseña del personal es por mail (si el usuario tiene email) y en el portal por código entregado por la distribuidora (o enviado por mail).
-- Calidad: la nota de crédito/ajuste de cuenta corriente por mercadería devuelta en un retiro se carga aparte; no hay graficos de temperatura ni adaptadores de sensores de fabricante (solo el endpoint genérico); el aviso a clientes es por portal o registro manual (mail/WhatsApp en fase 13).
+- Calidad: la nota de crédito/ajuste de cuenta corriente por mercadería devuelta en un retiro se carga aparte; no hay gráficos de temperatura ni adaptadores de sensores de fabricante (solo el endpoint genérico).
 - Comunicaciones: WhatsApp es manual (sin API); no hay SMS ni mails de confirmación de pedidos/estado de cuenta automáticos todavía; los mails son de texto plano; el envío depende de un servidor SMTP externo.
-- Pendiente según el plan: ARCA real (14) y empaquetado (15).
+- Operación: no hay instalador gráfico (.exe) ni servicio de Windows propio (se documenta NSSM/Programador de tareas); el respaldo local no reemplaza copiarlo fuera de la PC; no hay respaldo por interfaz gráfica (solo API y automático).
+- Pendiente según el plan: ARCA real (fase 14) — queda para otro día.
 
 ## Datos a confirmar con el cliente
 Modelo exacto de la balanza y su formato de código; formato de intercambio de precios con Qendra (Systel CuoraMax); datos de ARCA (certificado, punto de venta electrónico) para la fase 14.

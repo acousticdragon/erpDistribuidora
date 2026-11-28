@@ -1,3 +1,4 @@
+import '../env';
 import { createDb } from './db';
 import { seedBase, seedDemo } from './seed';
 (async () => {

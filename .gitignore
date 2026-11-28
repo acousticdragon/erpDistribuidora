@@ -5,3 +5,4 @@ dist/
 .demo-data/
 data/
 .DS_Store
+backups/

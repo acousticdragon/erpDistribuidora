@@ -1,4 +1,4 @@
-# ERP Distribuidora (fases 1 a 13)
+# ERP Distribuidora (fases 1 a 13 y 15)
 
 ERP para una distribuidora de alimentos: sucursales, productos por peso/unidad, lotes y vencimientos (FEFO), cadena de frío, compras, ventas de mostrador, preventa y reparto con modo sin conexión, cuentas corrientes, tesorería, contabilidad, reportes, alertas y reposición.
 
@@ -21,24 +21,23 @@ ERP para una distribuidora de alimentos: sucursales, productos por peso/unidad, 
 | 11 | **Dispositivos**: registro de balanzas/impresoras/lectores, lectura segura de peso, códigos de peso variable configurables, etiquetas con código de barras, exportación de PLU, servicio conector (`connector/`) con simulador |
 | 12 | **Calidad y cadena de frío**: cámaras con rangos y lecturas (manuales o por sensor), temperatura en recepción y en repartos, incidentes con acciones correctivas, cuarentena de lotes, trazabilidad hacia adelante/atrás, retiros de producto, alertas |
 | 13 | **Comunicaciones**: mails por SMTP con registro y reintentos, WhatsApp por enlace, plantillas, recuperación de contraseña por mail, avisos de retiros y códigos del portal por mail |
+| 15 | **Empaquetado**: instalador de Windows (`instalar.bat`), Docker, respaldos automáticos y restauración, controles de integridad, `/api/health`, prueba de recorrido completo, [manual](docs/MANUAL.md) |
 
 La app web (PWA) funciona en Windows, Android e iOS desde el navegador y se puede instalar como aplicación.
 
-## Cómo arrancarlo (sin instalar base de datos)
+## Cómo arrancarlo
 
-Requiere Node.js 20 o superior.
+**Windows**: `instalar.bat` (una sola vez) y luego `iniciar.bat`; abrir http://localhost:3000. **Servidor**: `docker compose up -d`. Guía completa, respaldos y restauración: [docs/MANUAL.md](docs/MANUAL.md).
+
+A mano (cualquier sistema, Node.js 20 o superior):
 
 ```bash
-npm run install:all
-npm run build
-cp .env.example backend/.env      # editá JWT_SECRET y la clave del administrador
-# Cargar el entorno y crear la empresa y el usuario administrador:
-cd backend && set -a && . ./.env && set +a && npm run seed && npm start
+npm run install:all && npm run build
+npm run crear-env                 # crea backend/.env con una clave de sesión aleatoria
+cd backend && npm run seed && npm start
 ```
 
-Abrí http://localhost:3000 e ingresá con el usuario administrador. Para probar con datos de ejemplo usá `npm run seed:demo` (usuarios `admin`, `prev`, `chofer`, `coord`, con clave `clave-larga-123` salvo el administrador, que usa `ADMIN_PASSWORD`).
-
-Con `DATABASE_URL=postgres://...` usa PostgreSQL; con `pglite://./data/erp` guarda todo en un archivo local (apto para probar o para una instalación chica).
+Para probar con datos de ejemplo usá `npm run seed:demo` (usuarios `admin`, `prev`, `chofer`, `coord`, con clave `clave-larga-123` salvo el administrador, que usa `ADMIN_PASSWORD`). Con `DATABASE_URL=postgres://...` usa PostgreSQL; con `pglite://./data/erp` guarda todo en un archivo local.
 
 ## Instalarlo en el celular
 
@@ -47,7 +46,7 @@ La app es una PWA. Para instalarla en Android o iOS el servidor tiene que estar 
 ## Pruebas
 
 ```bash
-npm test      # 130 pruebas de integración (Jest + supertest) sobre base en memoria
+npm test      # 138 pruebas de integración (Jest + supertest) sobre base en memoria
 ```
 
 ## Balanzas y dispositivos
@@ -64,6 +63,6 @@ Pantalla **Comunicaciones**: configurar el servidor SMTP (Gmail, Outlook, hostin
 
 ## Portal de clientes
 
-Los clientes entran en `http://tu-servidor:3000/portal/` (misma instalación, otra aplicación). Para habilitar a un comercio: en la app interna, **Portal de clientes → Usuarios → Generar código de invitación** (alta inmediata) o dejar que el cliente se registre con su CUIT y aprobarlo ahí mismo. La recuperación de contraseña usa un código que entrega la distribuidora (el envío por mail llega con la fase 13).
+Los clientes entran en `http://tu-servidor:3000/portal/` (misma instalación, otra aplicación). Para habilitar a un comercio: en la app interna, **Portal de clientes → Usuarios → Generar código de invitación** (alta inmediata) o dejar que el cliente se registre con su CUIT y aprobarlo ahí mismo. La recuperación de contraseña usa un código que entrega la distribuidora (se puede enviar por mail si el cliente tiene email cargado).
 
 Más detalles de diseño y limitaciones: [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md).

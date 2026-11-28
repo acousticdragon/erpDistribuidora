@@ -1,0 +1,19 @@
+# Uso: copiá .env.example a .env (en esta carpeta), completá JWT_SECRET y las claves, y ejecutá: docker compose up -d
+# Primer arranque: docker compose run --rm erp node dist/db/seed-cli.js
+services:
+  db:
+    image: postgres:16
+    restart: always
+    environment: { POSTGRES_USER: erp, POSTGRES_PASSWORD: "${DB_PASSWORD:-cambiame}", POSTGRES_DB: erp }
+    volumes: [pgdata:/var/lib/postgresql/data]
+  erp:
+    build: .
+    restart: always
+    depends_on: [db]
+    ports: ["3000:3000"]
+    env_file: .env
+    environment:
+      DATABASE_URL: "postgres://erp:${DB_PASSWORD:-cambiame}@db:5432/erp"
+      BACKUP_DIR: /backups
+    volumes: [backups:/backups]
+volumes: { pgdata: {}, backups: {} }

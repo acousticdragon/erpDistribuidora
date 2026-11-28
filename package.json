@@ -7,6 +7,7 @@
     "test": "npm --prefix backend test",
     "seed": "npm --prefix backend run seed",
     "seed:demo": "npm --prefix backend run seed:demo",
-    "start": "npm --prefix backend start"
+    "start": "npm --prefix backend start",
+    "crear-env": "node scripts/crear-env.js"
   }
 }
