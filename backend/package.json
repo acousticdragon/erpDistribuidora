@@ -6,11 +6,12 @@
     "build": "nest build",
     "start": "node dist/main.js",
     "dev": "nest start --watch",
-    "test": "NODE_OPTIONS=--experimental-vm-modules jest --runInBand",
+    "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "ts-node src/db/migrate-cli.ts",
     "seed": "ts-node src/db/seed-cli.ts",
-    "seed:demo": "ts-node src/db/seed-cli.ts --demo"
+    "seed:demo": "ts-node src/db/seed-cli.ts --demo",
+    "reset-password": "ts-node src/db/reset-password-cli.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.2.17",
