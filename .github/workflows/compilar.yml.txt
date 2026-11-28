@@ -1,0 +1,38 @@
+
+name: Compilar ERP Distribuidora
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  compilar:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Descargar proyecto
+        uses: actions/checkout@v4
+
+      - name: Instalar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Instalar dependencias
+        run: npm run install:all
+
+      - name: Compilar aplicaciones
+        run: npm run build
+
+      - name: Guardar versión web HTML
+        uses: actions/upload-artifact@v4
+        with:
+          name: ERP-WEB-HTML
+          path: web/dist/
+
+      - name: Guardar backend
+        uses: actions/upload-artifact@v4
+        with:
+          name: ERP-BACKEND
+          path: backend/dist/
