@@ -1,0 +1,24 @@
+import { useState } from 'react';
+import { get, patch, post, qs } from '../api';
+import { useSession } from '../session';
+import { Badge, Btn, Card, Field, Loading, Modal, Page, Table, Tabs, useAction, useAsync } from '../ui';
+import { dateTime, money } from '../format';
+export default function Customers() {
+  const { can } = useSession(); const [q, setQ] = useState(''); const [form, setForm] = useState<any>(null); const [sel, setSel] = useState<any>(null); const { run, busy } = useAction(); const list = useAsync(() => get(`/customers${qs({ q })}`), [q]);
+  return <Page title="Clientes" actions={can('clientes.gestionar') || can('visitas.registrar') ? <Btn onClick={() => setForm({})}>Nuevo cliente</Btn> : undefined}>
+    <Card><Field label="Buscar"><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Nombre, código o CUIT" /></Field><Loading error={list.error} loading={list.loading} />
+      <Table rows={list.data ?? []} onRow={setSel} cols={[{ h: 'Código', r: (c: any) => c.code }, { h: 'Cliente', r: (c: any) => <>{c.tradeName} {c.kind === 'PROVISORIO' && <Badge tone="amber">Provisorio</Badge>}</> }, { h: 'CUIT', r: (c: any) => c.cuit ?? '—' }, { h: 'Teléfono', r: (c: any) => c.phone ?? '—' }, { h: 'Saldo', right: true, r: (c: any) => c.balance !== undefined ? money(c.balance) : '' }]} /></Card>
+    {form && <Modal title="Nuevo cliente" onClose={() => setForm(null)}><Field label="Nombre comercial"><input value={form.tradeName ?? ''} onChange={(e) => setForm({ ...form, tradeName: e.target.value })} /></Field>
+      <Field label="CUIT" hint="Vacío = cliente provisorio (se completa después)"><input value={form.cuit ?? ''} onChange={(e) => setForm({ ...form, cuit: e.target.value })} /></Field><Field label="Teléfono"><input value={form.phone ?? ''} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></Field><Field label="Dirección"><input value={form.address ?? ''} onChange={(e) => setForm({ ...form, address: e.target.value })} /></Field>
+      {can('clientes.credito') && <Field label="Límite de crédito"><input inputMode="decimal" value={form.creditLimit ?? ''} onChange={(e) => setForm({ ...form, creditLimit: e.target.value })} /></Field>}
+      <Btn disabled={busy || !form.tradeName} onClick={() => run(async () => { const b = Object.fromEntries(Object.entries(form).filter(([, v]) => v !== '')); await post('/customers', b); setForm(null); list.reload(); }, 'Cliente creado')}>Guardar</Btn></Modal>}
+    {sel && <CustomerDetail c={sel} onClose={() => setSel(null)} onChange={list.reload} />}</Page>;
+}
+function CustomerDetail({ c, onClose, onChange }: { c: any; onClose: () => void; onChange: () => void }) {
+  const { can } = useSession(); const [tab, setTab] = useState('cc'); const l = useAsync(() => get(`/customers/${c.id}/ledger`), [c.id]); const { run, busy } = useAction(); const [amt, setAmt] = useState(''); const [method, setMethod] = useState('EFECTIVO'); const [cuit, setCuit] = useState('');
+  return <Modal title={c.tradeName} onClose={onClose}><Tabs value={tab} onChange={setTab} tabs={[['cc', 'Cuenta corriente'], ['cobro', 'Cobrar'], ['datos', 'Datos']]} /><Loading error={l.error} loading={l.loading} />
+    {tab === 'cc' && l.data && <><p>Saldo: <b>{money(l.data.balance)}</b>{c.creditLimit && <span className="muted"> · límite {money(c.creditLimit)}</span>}</p><Table rows={l.data.rows ?? l.data.entries ?? []} cols={[{ h: 'Fecha', r: (x: any) => dateTime(x.createdAt) }, { h: 'Tipo', r: (x: any) => x.kind.replace('_', ' ') }, { h: 'Motivo', r: (x: any) => x.reason ?? '' }, { h: 'Importe', right: true, r: (x: any) => money(x.amount) }]} /></>}
+    {tab === 'cobro' && (can('cobranzas.registrar') ? <><Field label="Importe"><input inputMode="decimal" value={amt} onChange={(e) => setAmt(e.target.value.replace(',', '.'))} /></Field><Field label="Medio"><select value={method} onChange={(e) => setMethod(e.target.value)}><option value="EFECTIVO">Efectivo (a tu caja)</option><option value="TRANSFERENCIA">Transferencia</option><option value="OTRO">Otro</option></select></Field>
+      <Btn disabled={busy || !(Number(amt) > 0)} onClick={() => run(async () => { await post('/payments', { customerId: c.id, amount: amt, method }); setAmt(''); l.reload(); onChange(); }, 'Cobro registrado')}>Registrar cobro</Btn></> : <p className="muted">No tenés permiso para cobrar.</p>)}
+    {tab === 'datos' && <><p>CUIT: {c.cuit ?? '—'}<br />Dirección: {c.address ?? '—'}<br />Teléfono: {c.phone ?? '—'}</p>{c.kind === 'PROVISORIO' && can('clientes.gestionar') && <div className="inline"><Field label="Completar CUIT"><input value={cuit} onChange={(e) => setCuit(e.target.value)} /></Field><Btn disabled={busy || !cuit} onClick={() => run(async () => { await patch(`/customers/${c.id}`, { cuit }); onChange(); onClose(); }, 'Cliente completado')}>Guardar</Btn></div>}</>}</Modal>;
+}

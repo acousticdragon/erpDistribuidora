@@ -1,0 +1,8 @@
+{
+  "server": "http://localhost:3000",
+  "deviceKey": "PEGAR_ACA_LA_CLAVE_DE_LA_BALANZA",
+  "adapter": "simulador",
+  "adapterOptions": { "weightKg": 1.25 },
+  "intervalMs": 500,
+  "pluSyncMinutes": 10
+}

@@ -1,0 +1,12 @@
+{
+  "name": "erp-distribuidora",
+  "private": true,
+  "scripts": {
+    "install:all": "npm --prefix backend install && npm --prefix web install",
+    "build": "npm --prefix web run build && npm --prefix backend run build",
+    "test": "npm --prefix backend test",
+    "seed": "npm --prefix backend run seed",
+    "seed:demo": "npm --prefix backend run seed:demo",
+    "start": "npm --prefix backend start"
+  }
+}

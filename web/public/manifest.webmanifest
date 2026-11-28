@@ -1,0 +1,1 @@
+{ "name": "ERP Distribuidora", "short_name": "ERP", "start_url": "/", "display": "standalone", "background_color": "#f4f6f5", "theme_color": "#0f3d3e", "lang": "es-AR", "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }] }

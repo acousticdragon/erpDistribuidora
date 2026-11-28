@@ -1,0 +1,57 @@
+# Arquitectura y decisiones (fases 1 a 11)
+
+## Visión general
+Monolito modular: **NestJS 10 + Drizzle ORM + PostgreSQL** (o PGlite para instalaciones chicas y pruebas). El front es una **PWA React + Vite** que el mismo backend sirve (`WEB_DIST`). Todo el negocio vive en `backend/src/<módulo>`; la base se migra sola al arrancar (`backend/drizzle`).
+
+## Reglas transversales
+- **Autenticación**: JWT; los permisos se leen de la base en cada pedido (quitar un permiso rige al instante). Bloqueo tras 5 intentos fallidos.
+- **Permisos**: `@Requires('a','b')` exige **todos** los listados. `branchScope` limita a las sucursales del usuario salvo `ventas.ver_todas_sucursales`.
+- **Auditoría**: cada acción relevante se registra en la misma transacción que el cambio.
+- **Dinero**: siempre `Decimal.js` (2 decimales en pesos, 4 en precios, 3 en cantidades). Nunca `number` en el backend.
+- **Idempotencia**: ventas, cobros, visitas, paradas y gastos aceptan `clientRequestId`; reenviar no duplica.
+- **PGlite**: dentro de `db.transaction` se usa siempre `tx`, y no se llama a un método que abra su propia transacción (se bloquea). Ver `AccountsService.collect`.
+
+## Fiscal (decisiones del negocio)
+- Todas las ventas se registran completas. La factura la emite el jefe a mano en la app de ARCA y **después se carga el comprobante** (`/fiscal-vouchers`), vinculándolo a una o varias ventas (N:M).
+- Estado fiscal de la venta = Σ(facturas y ND) − Σ(NC) de comprobantes vigentes: `SIN_FACTURAR`, `FACTURADA_PARCIAL`, `FACTURADA_MANUAL`. Una venta con comprobante no se anula: se corrige con nota de crédito.
+- El **IVA débito se reconoce al cargar el comprobante**, no al vender. Empresa Responsable Inscripto.
+- La integración real con ARCA queda para la fase 14.
+
+## Fase por fase
+**1 – Fundación.** Empresa, sucursales, depósitos, puntos de venta (numeración atómica de ventas), cajas, usuarios/roles. Roles de sistema: Administrador, Gerente, Cajero, Preventista, Chofer, Coordinador de logística, Encargado de depósito, Tesorero, Contador, Auditor.
+
+**2 – Stock.** El stock nunca queda negativo salvo ventas "forzadas" (sin conexión). Los productos con lote exigen código y vencimiento al ingresar y se descuentan por **FEFO** (el que vence primero), ignorando lotes vencidos o bloqueados. Balanza: EAN-13 de peso variable `2 + PLU(6) + gramos(5) + verificador` (**supuesto**, a confirmar con el manual de la KRETZ/Systel CuoraMax); `/scale/export` genera el CSV de PLU.
+
+**3 – Clientes.** Provisorios (sin CUIT) y consumidor final. CUIT con dígito verificador. Límite de crédito (`ventas.exceder_credito` lo saltea). Listas de precios por cliente. El preventista solo ve su cartera.
+
+**4 – Compras y cajas.** El ingreso de compra actualiza stock, costo y deuda con el proveedor. Caja con apertura, movimientos y arqueo con diferencia.
+
+**5 – Ventas y sincronización.** Venta de mostrador (contado, transferencia, débito, crédito) queda `COMPLETA` y entra a la caja del usuario; cuenta corriente, preventa y portal quedan `CONFIRMADA` y generan deuda. La entrega ajusta cantidades, devuelve el faltante a los lotes de origen y corrige la deuda. La bandeja local (IndexedDB) guarda ventas, visitas, paradas y respuestas offline y las envía a `/api/sync`; cada ítem se procesa por separado.
+
+**6 – Logística.** Optimizador propio (vecino más cercano + 2-opt, distancia en línea recta × 1,3, 28 km/h) desde la **base de repartos** (`companies.depotLat/Lng`). El coordinador ordena el reparto; **durante el reparto el sistema solo sugiere** un reorden (`route_suggestions`) y el chofer acepta o rechaza libremente. Las paradas se arman solas con las ventas con fecha de entrega para la ruta del cliente. El chofer puede cobrar en efectivo al entregar sin tener caja abierta.
+
+**7 – Finanzas.** *Tesorería*: movimientos inmutables (se corrigen con reversa), transferencias, conciliación, cheques (recibidos: cartera→depositado→acreditado/rechazado/endosado; propios: emitido→debitado), un cheque rechazado vuelve a endeudar al cliente. Gastos por categoría, a pagar o pagados, y flujo de fondos a N días. *Contabilidad*: plan de cuentas inicial, asientos **automáticos y por diferencia contra el objetivo**: para cada documento se calcula cómo debería quedar contabilizado y se asienta solo lo que falta (si se anula o corrige algo, aparece un asiento "Ajuste:"). Sincronizar dos veces no genera nada nuevo.
+
+**8 – Reportes.** Ventas por producto/cliente/categoría/vendedor/pago/sucursal con margen (neto de IVA, solo con `reportes.margenes`), ABC, antigüedad de deuda, valor del stock.
+
+**9 – Alertas y reposición.** Las alertas se calculan al momento (stock bajo, vencimientos, crédito excedido, deuda vencida, cheques y gastos próximos, caja abierta, ventas sin facturar, clientes que dejaron de comprar); solo se guardan las pospuestas. Reposición = `0,6 × (ventas 14 d / 14) + 0,4 × (ventas 30 d / 30)` por día, agrupada por proveedor habitual. Son reglas estadísticas simples: **no hay modelo de IA externo**.
+
+**10 – Portal de clientes.** Aplicación aparte (`/portal/`, mismo servidor y base) con **sesión propia** (`realm: portal` en el token): un token de portal no sirve para la API interna ni al revés. *Alta*: el cliente se registra con CUIT; si coincide con un cliente queda **pendiente** hasta que el personal lo aprueba, o entra directo con un **código de invitación** de un solo uso (7 días). Con un CUIT desconocido la respuesta es idéntica (no se puede averiguar qué CUIT son clientes). *Usuarios por comercio*: Dueño, Encargado, Comprador, Administración y Personal, con permisos configurables (`cuenta.ver`, `pedidos.crear`, `pedidos.ver`, `reclamos.crear`, `datos.editar`, `usuarios.gestionar`). Bloqueo tras 5 intentos fallidos. *Catálogo*: solo precios de la lista del cliente (nunca costos), promociones por producto con cantidad mínima, favoritos, disponibilidad (Sí / Pocas unidades / Sin stock, sin revelar cantidades) y aviso de que los pesables varían por peso. *Pedidos*: el servidor recalcula precios y promociones (el cliente solo envía producto y cantidad), aplica pedido mínimo y límite de crédito, descuenta stock del depósito del punto de venta configurado y genera la deuda; quedan como ventas con origen `PORTAL` atribuidas a un usuario de sistema inactivo. El cliente puede **cancelar mientras esté confirmado** (antes de preparación). *Seguimiento*: el estado del portal se deriva del de la venta (Confirmado → Preparado/Facturado → Despachado/En reparto → Entregado / Entregado parcialmente / Cancelado); del chofer solo se muestra el nombre de pila y la llegada estimada. *Cuenta*: movimientos con saldo corrido, vencido / a vencer (vencimiento = fecha del pedido + plazo del cliente, saldo imputado a lo más reciente), PDF; el cliente no puede modificar saldos, solo **pedir revisión** de un movimiento (crea un reclamo vinculado). *Reclamos*: ocho tipos, número correlativo, hasta 3 fotos, estados Abierto / En revisión / Resuelto / Rechazado con responsable y resolución. *Datos del comercio*: teléfono, email, horarios y contacto se aplican directo; razón social, CUIT, condición fiscal, domicilio y nombre comercial generan una **solicitud que valida el personal**. *Avisos*: se generan solos desde pedidos, cobros y comprobantes cargados; cada usuario elige qué categorías ver (los de servicio siempre se muestran). La administración (altas, invitaciones, códigos de recupero, cambios de datos, promociones, reclamos, configuración) está en la pantalla **Portal de clientes** de la app interna, con los permisos `portal.gestionar` y `reclamos.gestionar`. Las fotos de producto se reducen en el navegador y se guardan en la base.
+
+**11 – Dispositivos.** Arquitectura SCALE CONNECTOR: `ERP ⇄ API /connector/* ⇄ servicio local (connector/) ⇄ adaptador del fabricante ⇄ balanza`. Cada dispositivo tiene **clave propia** (solo se guarda su hash; se muestra al crear o renovar). El conector envía lecturas normalizadas (estado, peso neto, tara, unidad, estable, PLU, código de error) y descarga PLU/precios; el ERP no depende de ningún protocolo de fabricante. *Lectura segura* (`GET /devices/:id/reading`): rechaza con motivo si no hay lectura, es **vieja** (más de 3 s, configurable), la balanza está desconectada o con error, el peso es **inestable** o **no positivo**; si es válida calcula el importe con el precio del cliente. *Códigos de peso variable*: formatos configurables (prefijo, dígitos de producto, peso o importe, decimales, dígito verificador EAN-13); se prueba primero el prefijo más largo, avisa si dos formatos se superponen, y cada formato se marca **verificado** solo después de probarlo con etiquetas reales. Códigos de producto comunes se resuelven por código de barras. *Etiquetas*: plantillas con los campos del anexo (producto, PLU, peso, precio/kg, importe, envasado, vencimiento, lote, código de barras), el código impreso se vuelve a leer con el mismo formato; se imprimen desde el navegador. En el mostrador, el botón ⚖ lee la balanza elegida. Estado: En línea / Desconectado / Con error / Manual; registro de eventos y de errores por dispositivo.
+
+## Limitaciones conocidas (a resolver en próximas fases)
+- Dispositivos: **no hay adaptadores de KRETZ ni Systel CuoraMax** (se necesita modelo/firmware y el protocolo oficial; no se inventan). Solo simulador y carga manual. El formato `2+PLU(6)+gramos(5)+verificador` es un supuesto hasta probar etiquetas reales. Impresoras (ESC/POS, ZPL, etc.), cajones, visores y lectores quedan registrables pero sin controladores: la etiqueta se imprime por el navegador. Sin QR/GS1 todavía. Los precios hacia Systel por Qendra esperan el formato de intercambio.
+- Portal: no hay envío de mails ni WhatsApp (avisos solo dentro del portal; códigos de alta y recupero se entregan a mano) hasta la fase 13; el estado "En preparación" no existe porque el depósito hoy solo marca Preparada; el portal no funciona sin conexión; las fotos de producto viven en la base (para catálogos grandes conviene moverlas a un almacenamiento de archivos).
+- Portal: el directorio de contactos por cliente existe (y se edita desde el portal y desde la API interna) pero todavía no hay mapa ni vista de directorio para el personal (Parte 42).
+- La contabilidad recorre todos los documentos en cada actualización; para volúmenes grandes habrá que hacerla incremental.
+- Todas las cuentas bancarias se contabilizan en una sola cuenta "Bancos"; los ajustes manuales de cuenta corriente de clientes no generan asiento.
+- Los precios incluyen IVA (supuesto); el IVA por producto se toma de su alícuota.
+- Las ventas sin conexión se aceptan siempre ("force"); si no había caja abierta, no se registra el movimiento de efectivo.
+- Sin conexión no se pueden cobrar cheques ni abrir cajas: solo ventas, visitas, entregas y respuestas a sugerencias.
+- El optimizador no considera ventanas horarias de recepción ni tráfico (el servidor de rutas OSRM se decide al final del proyecto).
+- No hay recuperación de contraseña por mail ni autenticación en dos pasos (en el portal la recuperación es con código entregado por la distribuidora).
+- Pendiente según el plan: calidad y cadena de frío (12), comunicaciones (13), ARCA real (14) y empaquetado (15).
+
+## Datos a confirmar con el cliente
+Modelo exacto de la balanza y su formato de código; formato de intercambio de precios con Qendra (Systel CuoraMax); datos de ARCA (certificado, punto de venta electrónico) para la fase 14.

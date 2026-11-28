@@ -1,0 +1,14 @@
+import { useState } from 'react';
+import { del, get, post } from '../api';
+import { useSession } from '../session';
+import { Badge, Btn, Card, Field, Loading, Page, Stat, Table, Tabs, useAction, useAsync } from '../ui';
+import { money } from '../format';
+const TONE: any = { CRITICA: 'red', ALTA: 'amber', MEDIA: 'blue', BAJA: 'gray' };
+export default function Alerts() {
+  const { can } = useSession(); const [tab, setTab] = useState('alertas'); const al = useAsync(() => get('/alerts'), []); const [cover, setCover] = useState('14'); const rp = useAsync(() => (can('compras.sugerencias') ? get(`/replenishment?coverDays=${cover}`) : Promise.resolve(null)), [cover]); const { run } = useAction();
+  return <Page title="Alertas y reposición"><Tabs value={tab} onChange={setTab} tabs={[['alertas', 'Alertas'], ...(can('compras.sugerencias') ? [['repo', 'Qué comprar'] as [string, string]] : [])]} />
+    {tab === 'alertas' && <><Loading error={al.error} loading={al.loading} />{al.data && <><div className="grid g4" style={{ marginBottom: 12 }}>{Object.entries(al.data.bySeverity).map(([k, v]: any) => <Stat key={k} label={k} value={v} tone={k === 'CRITICA' && v ? 'red' : ''} />)}</div>
+      <Card>{al.data.alerts.length === 0 ? <div className="muted center pad">No hay alertas. Todo en orden.</div> : al.data.alerts.map((a: any) => <div key={a.key} className="row" style={{ padding: '9px 0', borderBottom: '1px solid #eef1f0' }}><Badge tone={TONE[a.severity]}>{a.severity}</Badge><div style={{ flex: 1, minWidth: 200 }}><b>{a.title}</b><div className="muted">{a.detail}</div></div><Btn kind="ghost" className="sm" onClick={() => run(async () => { await post(`/alerts/snooze/${encodeURIComponent(a.key)}`, { hours: 24 }); al.reload(); }, 'Pospuesta 24 horas')}>Posponer 24 h</Btn></div>)}</Card></>}</>}
+    {tab === 'repo' && <><Card><Field label="Días de venta que querés cubrir"><input type="number" min={1} max={120} value={cover} onChange={(e) => setCover(e.target.value)} /></Field><p className="muted">Demanda diaria = 60 % del promedio de las últimas 2 semanas + 40 % del último mes. Se sugiere lo que falta para cubrir esos días (o el stock mínimo, lo que sea mayor).</p></Card>
+      <Loading error={rp.error} loading={rp.loading} />{rp.data?.bySupplier.map((g: any) => <Card key={g.supplierId ?? 'none'} title={g.supplier}><Table rows={g.items} cols={[{ h: 'Producto', r: (i: any) => i.name }, { h: 'Stock', right: true, r: (i: any) => i.stock }, { h: 'Demanda/día', right: true, r: (i: any) => i.dailyDemand }, { h: 'Alcanza para', right: true, r: (i: any) => (i.daysOfStock === null ? '—' : `${i.daysOfStock} días`) }, { h: 'Comprar', right: true, r: (i: any) => <b>{i.suggestedQuantity}</b> }, { h: '', r: (i: any) => (i.urgency === 'ALTA' ? <Badge tone="red">Urgente</Badge> : null) }]} /></Card>)}{rp.data && rp.data.count === 0 && <Card><div className="muted center">Por ahora no hace falta reponer nada.</div></Card>}</>}</Page>;
+}

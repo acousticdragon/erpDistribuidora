@@ -1,0 +1,38 @@
+// Bandeja de salida local (IndexedDB): lo que se hace sin conexión se guarda acá y se envía a /api/sync cuando vuelve la red.
+// Cada ítem lleva un clientRequestId: si se envía dos veces, el servidor lo reconoce y no duplica nada.
+import { api, ApiError, NetworkError } from './api';
+export type OutboxKind = 'SALE' | 'VISIT' | 'STOP' | 'DECISION';
+export type OutboxItem = { id: string; kind: OutboxKind; payload: any; createdAt: number; label: string; error?: string; rejected?: boolean };
+const DB = 'erp-offline', V = 1;
+function open(): Promise<IDBDatabase> {
+  return new Promise((res, rej) => { const r = indexedDB.open(DB, V); r.onupgradeneeded = () => { r.result.createObjectStore('outbox', { keyPath: 'id' }); r.result.createObjectStore('kv'); }; r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+}
+const tx = async <T,>(store: string, mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> => { const db = await open(); return new Promise((res, rej) => { const r = f(db.transaction(store, mode).objectStore(store)); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); };
+export const kvGet = async <T = any,>(k: string): Promise<T | undefined> => { try { return await tx<T>('kv', 'readonly', (s) => s.get(k)); } catch { return undefined; } };
+export const kvSet = async (k: string, v: any) => { try { await tx('kv', 'readwrite', (s) => s.put(v, k)); } catch { /* sin almacenamiento */ } };
+export const outboxList = async (): Promise<OutboxItem[]> => { try { return ((await tx<OutboxItem[]>('outbox', 'readonly', (s) => s.getAll())) ?? []).sort((a, b) => a.createdAt - b.createdAt); } catch { return []; } };
+export const outboxAdd = async (it: Omit<OutboxItem, 'createdAt'>) => { await tx('outbox', 'readwrite', (s) => s.put({ ...it, createdAt: Date.now() })); notify(); };
+export const outboxRemove = async (id: string) => { await tx('outbox', 'readwrite', (s) => s.delete(id)); notify(); };
+const listeners = new Set<() => void>(); const notify = () => listeners.forEach((f) => f());
+export const onOutboxChange = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
+
+let flushing = false;
+/** Envía todo lo pendiente. Los ítems se procesan de forma independiente: si uno falla por una regla de negocio queda marcado para revisión y los demás siguen. */
+export async function flush(): Promise<{ sent: number; failed: number }> {
+  if (flushing) return { sent: 0, failed: 0 }; flushing = true;
+  try {
+    const items = (await outboxList()).filter((i) => !i.rejected); if (!items.length) return { sent: 0, failed: 0 };
+    let r: any;
+    try { r = await api('POST', '/sync', { deviceId: await deviceId(), items: items.map((i) => ({ clientRequestId: i.id, kind: i.kind, payload: i.payload })) }); }
+    catch (e) { if (e instanceof NetworkError || (e instanceof ApiError && e.status >= 500)) return { sent: 0, failed: 0 }; throw e; }
+    let sent = 0, failed = 0;
+    for (const x of r.results) {
+      if (x.ok) { await outboxRemove(x.clientRequestId); sent++; }
+      else if (x.status >= 500) { /* reintentar luego */ }
+      else { const it = items.find((i) => i.id === x.clientRequestId); if (it) await tx('outbox', 'readwrite', (s) => s.put({ ...it, error: String(x.error), rejected: true })); failed++; }
+    }
+    notify(); return { sent, failed };
+  } finally { flushing = false; }
+}
+export async function deviceId() { let d = await kvGet<string>('deviceId'); if (!d) { d = `web-${Math.random().toString(16).slice(2, 10)}`; await kvSet('deviceId', d); } return d; }
+export const discardRejected = async (id: string) => outboxRemove(id);

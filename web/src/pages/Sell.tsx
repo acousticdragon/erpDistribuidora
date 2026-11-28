@@ -1,0 +1,48 @@
+import { useEffect, useMemo, useState } from 'react';
+import { ApiError, NetworkError, get, newId, post } from '../api';
+import { useSession } from '../session';
+import { Catalog, loadCatalog, priceFor } from '../catalog';
+import { outboxAdd } from '../offline';
+import { Badge, Btn, Card, Field, Page, useAction, useToast } from '../ui';
+import { money, num } from '../format';
+type Line = { productId: string; name: string; qty: string; price: number; byWeight: boolean };
+/** Pantalla de venta compartida entre mostrador y preventa (la preventa siempre va a cuenta corriente y se envía por la bandeja). */
+export function SaleScreen({ preventa }: { preventa?: boolean }) {
+  const toast = useToast(); const [cat, setCat] = useState<Catalog | null>(null); const [info, setInfo] = useState<{ offline: boolean; stale: boolean }>({ offline: false, stale: false });
+  const [customerId, setCustomerId] = useState(''); const [pos, setPos] = useState(''); const [term, setTerm] = useState(preventa ? 'CUENTA_CORRIENTE' : 'CONTADO'); const [q, setQ] = useState(''); const [lines, setLines] = useState<Line[]>([]); const [delivery, setDelivery] = useState(''); const [notes, setNotes] = useState('');
+  const { run, busy } = useAction(); const { can } = useSession(); const [scales, setScales] = useState<any[]>([]); const [scaleId, setScaleId] = useState(() => { try { return localStorage.getItem('erp.scale') ?? ''; } catch { return ''; } });
+  useEffect(() => { if (!preventa && can('dispositivos.usar')) get('/devices/scales').then((s) => { setScales(s); if (s.length && !s.some((x: any) => x.id === scaleId)) setScaleId(s[0].id); }).catch(() => {}); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const readScale = (i: number) => run(async () => { const r = await get(`/devices/${scaleId}/reading?productId=${lines[i].productId}`); setLines((ls) => ls.map((x, j) => (j === i ? { ...x, qty: r.weightKg } : x))); try { localStorage.setItem('erp.scale', scaleId); } catch { /* sin almacenamiento */ } }, undefined);
+  useEffect(() => { loadCatalog().then((r) => { if (r) { setCat(r.cat); setInfo(r); setPos(r.cat.pointsOfSale[0]?.id ?? ''); const cf = r.cat.customers.find((c: any) => c.kind === 'CONSUMIDOR_FINAL'); if (cf && !preventa) setCustomerId(cf.id); } }); }, []);
+  const customer = cat?.customers.find((c) => c.id === customerId); const total = lines.reduce((t, l) => t + Number(l.qty || 0) * l.price, 0);
+  const found = useMemo(() => { if (!cat || q.length < 1) return []; const s = q.toLowerCase(); return cat.products.filter((p) => p.name.toLowerCase().includes(s) || p.code.toLowerCase().includes(s) || p.barcode === q).slice(0, 8); }, [cat, q]);
+  const add = (p: any) => { if (!cat) return; setLines((ls) => ls.some((l) => l.productId === p.id) && !p.soldByWeight ? ls.map((l) => (l.productId === p.id ? { ...l, qty: String(Number(l.qty) + 1) } : l)) : [...ls, { productId: p.id, name: p.name, qty: '1', price: priceFor(cat, customer, p), byWeight: p.soldByWeight }]); setQ(''); };
+  // Código de balanza: 2 + PLU(6) + gramos(5) + verificador → producto y peso
+  const onScan = (v: string) => { if (!cat) return; if (/^2\d{12}$/.test(v)) { const plu = Number(v.slice(1, 7)); const grams = Number(v.slice(7, 12)); const p = cat.products.find((x) => x.scalePlu === plu); if (p) { setLines((ls) => [...ls, { productId: p.id, name: p.name, qty: String(grams / 1000), price: priceFor(cat, customer, p), byWeight: true }]); setQ(''); return; } } const p = cat.products.find((x) => x.barcode === v); if (p) add(p); else setQ(v); };
+  const reprice = (cid: string) => { setCustomerId(cid); const c = cat?.customers.find((x) => x.id === cid); if (cat) setLines((ls) => ls.map((l) => ({ ...l, price: priceFor(cat, c, cat.products.find((p) => p.id === l.productId)) }))); };
+  const submit = async () => {
+    if (!cat || !customerId || !pos || !lines.length) return; const id = newId();
+    const payload = { pointOfSaleId: pos, customerId, paymentTerm: term, origin: preventa ? 'PREVENTA' : undefined, deliveryDate: delivery || undefined, notes: notes || undefined, clientCreatedAt: new Date().toISOString(), lines: lines.map((l) => ({ productId: l.productId, quantity: l.qty, unitPrice: String(l.price) })) };
+    const label = `${customer?.name} · ${money(total)}`;
+    const done = () => { setLines([]); setNotes(''); };
+    if (preventa) { await outboxAdd({ id, kind: 'SALE', payload, label }); toast('Pedido guardado: se envía solo'); done(); return; }
+    try { const s = await post('/sales', { ...payload, clientRequestId: id }); toast(`Venta #${s.number} registrada · ${money(s.total)}`); done(); }
+    catch (e) { if (e instanceof NetworkError) { await outboxAdd({ id, kind: 'SALE', payload, label }); toast('Sin conexión: la venta quedó guardada y se envía sola'); done(); } else throw e; }
+  };
+  if (!cat) return <Page title={preventa ? 'Nuevo pedido' : 'Vender'}><div className="alert warn">No hay catálogo en este dispositivo. Conectate una vez para descargarlo.</div></Page>;
+  return <Page title={preventa ? 'Nuevo pedido' : 'Venta de mostrador'} actions={<>{info.offline && <Badge tone="amber">Catálogo sin conexión</Badge>}</>}>
+    {info.stale && <div className="alert warn">Los precios de este dispositivo tienen más de {cat.validHours} h. Sincronizá cuando puedas.</div>}
+    <div className="pos"><div>
+      <Card><div className="inline"><Field label="Cliente"><select value={customerId} onChange={(e) => reprice(e.target.value)}><option value="">Elegí un cliente…</option>{cat.customers.map((c) => <option key={c.id} value={c.id}>{c.name}{c.kind === 'PROVISORIO' ? ' (provisorio)' : ''}</option>)}</select></Field>
+        {cat.pointsOfSale.length > 1 && <Field label="Punto de venta"><select value={pos} onChange={(e) => setPos(e.target.value)}>{cat.pointsOfSale.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>}</div>
+        <Field label="Buscar producto o escanear código"><input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && q) { e.preventDefault(); onScan(q.trim()); } }} placeholder="Nombre, código o código de barras" autoFocus /></Field>
+        {found.map((p) => <button key={p.id} className="prod-btn" onClick={() => add(p)}><span>{p.name} <small className="muted">{p.code}</small></span><b>{money(priceFor(cat, customer, p))}{p.soldByWeight ? ' /kg' : ''}</b></button>)}</Card>
+      <Card title="Productos"><div className="pos-items">{lines.length === 0 ? <div className="muted center pad">Agregá productos con el buscador.</div> : lines.map((l, i) => <div key={i} className="inline" style={{ marginBottom: 8 }}><div style={{ flex: 2, minWidth: 140 }}><b>{l.name}</b><div className="muted">{money(l.price)}{l.byWeight ? ' /kg' : ' c/u'}</div></div>
+        <Field label={l.byWeight ? 'Kg' : 'Cant.'}><input inputMode="decimal" value={l.qty} onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, qty: e.target.value.replace(',', '.') } : x)))} /></Field><b style={{ minWidth: 90, textAlign: 'right' }}>{money(Number(l.qty || 0) * l.price)}</b>{l.byWeight && scales.length > 0 && <Btn kind="ghost" className="sm" disabled={busy} onClick={() => readScale(i)}>⚖ Leer</Btn>}<Btn kind="ghost" className="sm" onClick={() => setLines(lines.filter((_, j) => j !== i))}>✕</Btn></div>)}</div></Card></div>
+      <Card title="Cobro"><div className="total">{money(total)}</div><small className="muted">{num(lines.length, 0)} producto(s)</small>
+        {!preventa && <Field label="Forma de pago"><select value={term} onChange={(e) => setTerm(e.target.value)}><option value="CONTADO">Efectivo</option><option value="TRANSFERENCIA">Transferencia</option><option value="DEBITO">Débito</option><option value="CREDITO">Crédito</option><option value="CUENTA_CORRIENTE" disabled={customer?.kind === 'CONSUMIDOR_FINAL'}>Cuenta corriente</option></select></Field>}
+        {preventa && <Field label="Fecha de entrega"><input type="date" value={delivery} onChange={(e) => setDelivery(e.target.value)} /></Field>}
+        <Field label="Notas"><input value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
+        <Btn disabled={busy || !customerId || !lines.length || lines.some((l) => !(Number(l.qty) > 0))} onClick={() => run(submit)} style={{ width: '100%' }}>{preventa ? 'Guardar pedido' : 'Confirmar venta'}</Btn></Card></div></Page>;
+}
+export default function Sell() { return <SaleScreen />; }
