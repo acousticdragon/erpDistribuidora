@@ -13,10 +13,10 @@ class ProductDto {
   @IsString() @Length(1, 30) code!: string; @IsString() @Length(2, 120) name!: string; @IsOptional() @IsUUID() categoryId?: string; @IsOptional() @IsString() @Length(6, 20) barcode?: string;
   @IsNumberString() price!: string; @IsOptional() @IsNumberString() cost?: string; @IsOptional() @IsIn(['0', '10.5', '21', '27']) vatRate?: string;
   @IsOptional() @IsBoolean() soldByWeight?: boolean; @IsOptional() @IsBoolean() tracksLots?: boolean; @IsOptional() @IsIn(['AMBIENTE', 'REFRIGERADO', 'CONGELADO']) storage?: string;
-  @IsOptional() @IsNumberString() minStock?: string; @IsOptional() @IsInt() @Min(1) @Max(99999) scalePlu?: number; @IsOptional() @IsInt() @Min(1) shelfLifeDays?: number;
+  @IsOptional() @IsNumberString() minStock?: string; @IsOptional() @IsNumberString() minTemp?: string; @IsOptional() @IsNumberString() maxTemp?: string; @IsOptional() @IsInt() @Min(1) @Max(99999) scalePlu?: number; @IsOptional() @IsInt() @Min(1) shelfLifeDays?: number;
 }
 class UpdateProductDto { @IsOptional() @IsString() brand?: string; @IsOptional() @IsString() presentation?: string; @IsOptional() @IsString() @MaxLength(700000, { message: 'La foto es demasiado grande' }) imageUrl?: string; @IsOptional() @IsString() @Length(2, 120) name?: string; @IsOptional() @IsUUID() categoryId?: string; @IsOptional() @IsString() barcode?: string; @IsOptional() @IsNumberString() price?: string; @IsOptional() @IsNumberString() cost?: string;
-  @IsOptional() @IsIn(['0', '10.5', '21', '27']) vatRate?: string; @IsOptional() @IsIn(['AMBIENTE', 'REFRIGERADO', 'CONGELADO']) storage?: string; @IsOptional() @IsNumberString() minStock?: string; @IsOptional() @IsInt() scalePlu?: number; @IsOptional() @IsInt() shelfLifeDays?: number; @IsOptional() @IsBoolean() active?: boolean; @IsOptional() @IsBoolean() tracksLots?: boolean }
+  @IsOptional() @IsIn(['0', '10.5', '21', '27']) vatRate?: string; @IsOptional() @IsIn(['AMBIENTE', 'REFRIGERADO', 'CONGELADO']) storage?: string; @IsOptional() @IsNumberString() minStock?: string; @IsOptional() @IsNumberString() minTemp?: string; @IsOptional() @IsNumberString() maxTemp?: string; @IsOptional() @IsInt() scalePlu?: number; @IsOptional() @IsInt() shelfLifeDays?: number; @IsOptional() @IsBoolean() active?: boolean; @IsOptional() @IsBoolean() tracksLots?: boolean }
 class CategoryDto { @IsString() @Length(2, 60) name!: string }
 
 @Controller()

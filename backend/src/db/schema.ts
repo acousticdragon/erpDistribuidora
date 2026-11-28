@@ -15,6 +15,7 @@ export const companies = pgTable('companies', {
   depotName: text('depot_name'), depotLat: numeric('depot_lat', { precision: 9, scale: 6 }), depotLng: numeric('depot_lng', { precision: 9, scale: 6 }),
   lastJournalNumber: integer('last_journal_number').notNull().default(0),
   portalEnabled: boolean('portal_enabled').notNull().default(true), portalMinOrder: money('portal_min_order').notNull().default('0'), portalPointOfSaleId: uuid('portal_point_of_sale_id'), lastClaimNumber: integer('last_claim_number').notNull().default(0),
+  lastIncidentNumber: integer('last_incident_number').notNull().default(0), lastRecallNumber: integer('last_recall_number').notNull().default(0), commSettings: jsonb('comm_settings').notNull().default(sql`'{}'::jsonb`), qualitySettings: jsonb('quality_settings').notNull().default(sql`'{"expiryAlertDays":[90,60,30,15,7,3,0],"missingReadingHours":12}'::jsonb`),
   createdAt: createdAt(),
 });
 export const branches = pgTable('branches', {
@@ -38,7 +39,7 @@ export const users = pgTable('users', {
   id: id(), companyId: uuid('company_id').notNull().references(() => companies.id),
   username: text('username').notNull().unique(), email: text('email').unique(), fullName: text('full_name').notNull(), passwordHash: text('password_hash').notNull(),
   active: boolean('active').notNull().default(true), failedLogins: integer('failed_logins').notNull().default(0), lockedUntil: timestamp('locked_until', { withTimezone: true }),
-  lastLoginAt: timestamp('last_login_at', { withTimezone: true }), phone: text('phone'), whatsapp: text('whatsapp'), createdAt: createdAt(),
+  lastLoginAt: timestamp('last_login_at', { withTimezone: true }), phone: text('phone'), whatsapp: text('whatsapp'), resetHash: text('reset_hash'), resetExpires: timestamp('reset_expires', { withTimezone: true }), createdAt: createdAt(),
 });
 export const roles = pgTable('roles', {
   id: id(), companyId: uuid('company_id').notNull().references(() => companies.id), name: text('name').notNull(), description: text('description'), isSystem: boolean('is_system').notNull().default(false),
@@ -59,6 +60,7 @@ export const products = pgTable('products', {
   categoryId: uuid('category_id').references(() => productCategories.id), barcode: text('barcode'),
   price: numeric('price', { precision: 14, scale: 4 }).notNull().default('0'), cost: numeric('cost', { precision: 14, scale: 4 }).notNull().default('0'),
   vatRate: numeric('vat_rate', { precision: 5, scale: 2 }).notNull().default('21'),
+  minTemp: numeric('min_temp', { precision: 5, scale: 1 }), maxTemp: numeric('max_temp', { precision: 5, scale: 1 }),
   brand: text('brand'), presentation: text('presentation'), imageUrl: text('image_url'),
   soldByWeight: boolean('sold_by_weight').notNull().default(false), tracksLots: boolean('tracks_lots').notNull().default(false),
   storage: text('storage').notNull().default('AMBIENTE'), // AMBIENTE | REFRIGERADO | CONGELADO
@@ -132,7 +134,7 @@ export const purchaseReceipts = pgTable('purchase_receipts', {
 }, (t) => [uniqueIndex('receipts_unique_doc').on(t.supplierId, t.docType, t.docNumber)]);
 export const purchaseReceiptLines = pgTable('purchase_receipt_lines', {
   id: id(), receiptId: uuid('receipt_id').notNull().references(() => purchaseReceipts.id), productId: uuid('product_id').notNull().references(() => products.id),
-  quantity: qty('quantity').notNull(), unitCost: numeric('unit_cost', { precision: 14, scale: 4 }).notNull(), baseQuantity: qty('base_quantity').notNull(), lotCode: text('lot_code'), expiryDate: text('expiry_date'),
+  quantity: qty('quantity').notNull(), unitCost: numeric('unit_cost', { precision: 14, scale: 4 }).notNull(), baseQuantity: qty('base_quantity').notNull(), lotCode: text('lot_code'), expiryDate: text('expiry_date'), temperature: numeric('temperature', { precision: 5, scale: 1 }),
 });
 export const supplierPayments = pgTable('supplier_payments', {
   id: id(), companyId: uuid('company_id').notNull().references(() => companies.id), supplierId: uuid('supplier_id').notNull().references(() => suppliers.id),
@@ -173,6 +175,7 @@ export const deliveryRoutes = pgTable('delivery_routes', { id: id(), companyId: 
 export const deliveryRuns = pgTable('delivery_runs', {
   id: id(), companyId: uuid('company_id').notNull().references(() => companies.id), routeId: uuid('route_id').notNull().references(() => deliveryRoutes.id), date: text('date').notNull(), driverId: uuid('driver_id').references(() => users.id),
   status: text('status').notNull().default('PLANIFICADA'), // PLANIFICADA | EN_CURSO | CERRADA
+  vehicleId: uuid('vehicle_id'),
   startedAt: timestamp('started_at', { withTimezone: true }), closedAt: timestamp('closed_at', { withTimezone: true }), createdAt: createdAt(),
 }, (t) => [uniqueIndex('runs_route_date').on(t.routeId, t.date)]);
 export const runStops = pgTable('run_stops', {
@@ -289,4 +292,57 @@ export const barcodeFormats = pgTable('barcode_formats', {
 export const labelTemplates = pgTable('label_templates', {
   id: id(), companyId: uuid('company_id').notNull().references(() => companies.id), name: text('name').notNull(), widthMm: integer('width_mm').notNull().default(60), heightMm: integer('height_mm').notNull().default(40),
   fields: jsonb('fields').notNull(), formatId: uuid('format_id').references(() => barcodeFormats.id), active: boolean('active').notNull().default(true), createdAt: createdAt(),
+});
+
+// ---------------------------------------------------------------- Calidad y cadena de frío (fase 12)
+const temp = (n: string) => numeric(n, { precision: 5, scale: 1 });
+export const coldChambers = pgTable('cold_chambers', {
+  id: id(), companyId: uuid('company_id').notNull().references(() => companies.id), code: text('code').notNull(), name: text('name').notNull(), kind: text('kind').notNull().default('CAMARA'), // CAMARA | FREEZER | HELADERA | OTRO
+  branchId: uuid('branch_id').references(() => branches.id), warehouseId: uuid('warehouse_id').references(() => warehouses.id), location: text('location'), minTemp: temp('min_temp').notNull(), maxTemp: temp('max_temp').notNull(), active: boolean('active').notNull().default(true), createdAt: createdAt(),
+}, (t) => [uniqueIndex('chambers_company_code').on(t.companyId, t.code)]);
+export const vehicles = pgTable('vehicles', {
+  id: id(), companyId: uuid('company_id').notNull().references(() => companies.id), plate: text('plate').notNull(), name: text('name').notNull(), minTemp: temp('min_temp'), maxTemp: temp('max_temp'), hasSensor: boolean('has_sensor').notNull().default(false), active: boolean('active').notNull().default(true), createdAt: createdAt(),
+}, (t) => [uniqueIndex('vehicles_company_plate').on(t.companyId, t.plate)]);
+export const temperatureLogs = pgTable('temperature_logs', {
+  id: id(), companyId: uuid('company_id').notNull().references(() => companies.id), chamberId: uuid('chamber_id').references(() => coldChambers.id), vehicleId: uuid('vehicle_id').references(() => vehicles.id), runId: uuid('run_id').references(() => deliveryRuns.id),
+  phase: text('phase').notNull().default('CAMARA'), // CAMARA | SALIDA | RECORRIDO | LLEGADA | RECEPCION
+  temperature: temp('temperature').notNull(), minAllowed: temp('min_allowed'), maxAllowed: temp('max_allowed'), inRange: boolean('in_range').notNull(), source: text('source').notNull().default('MANUAL'), // MANUAL | SENSOR
+  deviceId: uuid('device_id'), userId: uuid('user_id').references(() => users.id), notes: text('notes'), measuredAt: timestamp('measured_at', { withTimezone: true }).notNull().defaultNow(), createdAt: createdAt(),
+}, (t) => [index('temp_logs_chamber').on(t.chamberId, t.measuredAt), index('temp_logs_run').on(t.runId)]);
+export const qualityIncidents = pgTable('quality_incidents', {
+  id: id(), companyId: uuid('company_id').notNull().references(() => companies.id), number: integer('number').notNull(),
+  kind: text('kind').notNull(), // RUPTURA_FRIO | ENVASE_DANADO | CONTAMINACION | CALIDAD | LOTE_OBSERVADO | VENCIMIENTO | RECLAMO_PROVEEDOR | OTRO
+  description: text('description').notNull(), lotId: uuid('lot_id').references(() => lots.id), productId: uuid('product_id').references(() => products.id), chamberId: uuid('chamber_id').references(() => coldChambers.id), vehicleId: uuid('vehicle_id').references(() => vehicles.id), runId: uuid('run_id').references(() => deliveryRuns.id),
+  status: text('status').notNull().default('ABIERTO'), // ABIERTO | EN_INVESTIGACION | CERRADO
+  resolution: text('resolution'), reportedById: uuid('reported_by_id').references(() => users.id), closedById: uuid('closed_by_id').references(() => users.id), closedAt: timestamp('closed_at', { withTimezone: true }), createdAt: createdAt(),
+}, (t) => [uniqueIndex('incidents_company_number').on(t.companyId, t.number)]);
+export const correctiveActions = pgTable('corrective_actions', {
+  id: id(), companyId: uuid('company_id').notNull().references(() => companies.id), incidentId: uuid('incident_id').notNull().references(() => qualityIncidents.id), description: text('description').notNull(), responsibleId: uuid('responsible_id').references(() => users.id), dueDate: text('due_date'),
+  status: text('status').notNull().default('PENDIENTE'), // PENDIENTE | HECHA
+  doneNote: text('done_note'), doneAt: timestamp('done_at', { withTimezone: true }), createdById: uuid('created_by_id').references(() => users.id), createdAt: createdAt(),
+});
+export const quarantineHolds = pgTable('quarantine_holds', {
+  id: id(), companyId: uuid('company_id').notNull().references(() => companies.id), lotId: uuid('lot_id').notNull().references(() => lots.id),
+  kind: text('kind').notNull(), // RUPTURA_FRIO | ENVASE_DANADO | CONTAMINACION | CALIDAD | LOTE_OBSERVADO | VENCIMIENTO | RECLAMO_PROVEEDOR | RETIRO | OTRO
+  reason: text('reason').notNull(), incidentId: uuid('incident_id').references(() => qualityIncidents.id), recallId: uuid('recall_id'),
+  status: text('status').notNull().default('ACTIVA'), // ACTIVA | LIBERADA | DESCARTADA
+  placedById: uuid('placed_by_id').references(() => users.id), placedAt: timestamp('placed_at', { withTimezone: true }).notNull().defaultNow(), resolvedById: uuid('resolved_by_id').references(() => users.id), resolvedAt: timestamp('resolved_at', { withTimezone: true }), resolutionNote: text('resolution_note'),
+}, (t) => [index('holds_lot').on(t.lotId, t.status)]);
+export const foodRecalls = pgTable('food_recalls', {
+  id: id(), companyId: uuid('company_id').notNull().references(() => companies.id), number: integer('number').notNull(), reason: text('reason').notNull(), status: text('status').notNull().default('ABIERTO'), // ABIERTO | CERRADO
+  disposition: text('disposition'), createdById: uuid('created_by_id').references(() => users.id), closedById: uuid('closed_by_id').references(() => users.id), closedAt: timestamp('closed_at', { withTimezone: true }), createdAt: createdAt(),
+}, (t) => [uniqueIndex('recalls_company_number').on(t.companyId, t.number)]);
+export const recallLots = pgTable('recall_lots', { recallId: uuid('recall_id').notNull().references(() => foodRecalls.id), lotId: uuid('lot_id').notNull().references(() => lots.id), onHandAtStart: qty('on_hand_at_start').notNull().default('0'), disposedAt: timestamp('disposed_at', { withTimezone: true }) }, (t) => [primaryKey({ columns: [t.recallId, t.lotId] })]);
+export const recallCustomers = pgTable('recall_customers', {
+  id: id(), recallId: uuid('recall_id').notNull().references(() => foodRecalls.id), customerId: uuid('customer_id').notNull().references(() => customers.id), lotId: uuid('lot_id').notNull().references(() => lots.id), saleId: uuid('sale_id').references(() => sales.id),
+  quantityDelivered: qty('quantity_delivered').notNull(), status: text('status').notNull().default('PENDIENTE'), // PENDIENTE | NOTIFICADO | DEVUELTO
+  notifiedAt: timestamp('notified_at', { withTimezone: true }), notifyChannel: text('notify_channel'), notifyNote: text('notify_note'), quantityReturned: qty('quantity_returned').notNull().default('0'), returnNote: text('return_note'), returnedAt: timestamp('returned_at', { withTimezone: true }),
+}, (t) => [index('recall_customers_recall').on(t.recallId)]);
+
+export const messages = pgTable('messages', {
+  id: id(), companyId: uuid('company_id').notNull().references(() => companies.id), channel: text('channel').notNull(), // EMAIL | WHATSAPP
+  toAddress: text('to_address'), toName: text('to_name'), subject: text('subject'), body: text('body').notNull(), kind: text('kind').notNull().default('LIBRE'),
+  status: text('status').notNull().default('PENDIENTE'), // PENDIENTE | ENVIADO | ERROR | MANUAL (WhatsApp por enlace, falta confirmar) | CONFIRMADO
+  attempts: integer('attempts').notNull().default(0), error: text('error'), customerId: uuid('customer_id'), supplierId: uuid('supplier_id'), userId: uuid('user_id'), refType: text('ref_type'), refId: text('ref_id'),
+  createdById: uuid('created_by_id'), sentAt: timestamp('sent_at', { withTimezone: true }), createdAt: createdAt(),
 });

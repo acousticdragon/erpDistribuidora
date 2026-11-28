@@ -22,6 +22,20 @@
       "when": 1795728712607,
       "tag": "0002_youthful_stark_industries",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1795730409749,
+      "tag": "0003_furry_blue_shield",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795866850768,
+      "tag": "0004_rainy_supernaut",
+      "breakpoints": true
     }
   ]
 }

@@ -1,3 +1,4 @@
+import { CommsModule, CommsService } from '../comms/comms.module';
 import { BadRequestException, Body, CanActivate, ConflictException, Controller, Delete, ExecutionContext, ForbiddenException, Get, HttpCode, Inject, Injectable, Module, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req, Res, SetMetadata, StreamableFile, UnauthorizedException, UseGuards } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
@@ -18,6 +19,7 @@ import { notify } from './notify';
 import {
   claims, companies, customerChangeRequests, customerContacts, customerFavorites, customerLedger, customerNotifications, customers, deliveryRuns, fiscalVouchers, notificationReads, pointsOfSale, portalInvites, portalUsers, productCategories,
   products, promotions, runStops, saleLines, sales, stockBalances, users, voucherSales,
+  messages,
 } from '../db/schema';
 
 // ------------------------------------------------------------------ permisos del portal
@@ -81,7 +83,8 @@ class ContactDto { @IsString() @Length(2, 120) name!: string; @IsOptional() @IsS
 class SubUserDto { @IsString() @Length(3, 40) username!: string; @IsString() @Length(2, 120) fullName!: string; @IsIn(ROLE_NAMES) role!: string; @IsString() @Length(PASSWORD_MIN, 100) password!: string; @IsOptional() @IsArray() @IsIn([...PORTAL_PERMS], { each: true }) perms?: string[] }
 class UpdateSubUserDto { @IsOptional() @IsIn(ROLE_NAMES) role?: string; @IsOptional() @IsArray() @IsIn([...PORTAL_PERMS], { each: true }) perms?: string[]; @IsOptional() @IsBoolean() active?: boolean; @IsOptional() @IsString() @Length(PASSWORD_MIN, 100) password?: string }
 class ReadDto { @IsOptional() @IsArray() @IsUUID('all', { each: true }) ids?: string[]; @IsOptional() @IsBoolean() all?: boolean }
-class InviteDto { @IsUUID() customerId!: string }
+class InviteDto { @IsUUID() customerId!: string; @IsOptional() @IsBoolean() sendEmail?: boolean }
+class ResetCodeDto { @IsOptional() @IsBoolean() sendEmail?: boolean }
 class DecideDto { @IsOptional() @IsString() @MaxLength(300) note?: string }
 class SettingsDto { @IsOptional() @IsBoolean() portalEnabled?: boolean; @IsOptional() @IsNumberString() portalMinOrder?: string; @IsOptional() @IsUUID() portalPointOfSaleId?: string }
 class PromoDto { @IsString() @Length(2, 120) name!: string; @IsOptional() @IsString() @MaxLength(300) description?: string; @IsOptional() @IsUUID() productId?: string; @IsOptional() @IsUUID() categoryId?: string; @IsNumberString() discountPct!: string; @IsOptional() @IsNumberString() minQuantity?: string; @IsString() validFrom!: string; @IsString() validTo!: string }
@@ -445,7 +448,8 @@ class PortalImageController {
 // ------------------------------------------------------------------ administración (personal de la distribuidora)
 @Controller('portal/admin')
 class PortalAdminController {
-  constructor(@Inject(DB) private readonly db: Db, private readonly svc: PortalService, private readonly audit: AuditService) {}
+  constructor(@Inject(DB) private readonly db: Db, private readonly svc: PortalService, private readonly audit: AuditService, private readonly comms: CommsService) {}
+  private async mailCode(a: Actor, customerId: string, subject: string, body: string) { const [c] = await this.db.select().from(customers).where(eq(customers.id, customerId)); const m = await this.comms.queue(this.db, { companyId: a.companyId, channel: 'EMAIL', to: c?.email, toName: c?.tradeName, subject, body, kind: 'PORTAL_CODIGO', customerId, createdById: a.id }); await this.comms.process(a.companyId); return { status: (await this.db.select().from(messages).where(eq(messages.id, m.id)))[0].status }; }
   private code() { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; return Array.from(randomBytes(8), (b) => A[b % A.length]).join(''); }
   @Get('summary') @Requires('portal.gestionar') async summary(@CurrentActor() a: Actor) {
     const n = async (t: any, w: any) => (await this.db.select({ n: sql<number>`count(*)::int` }).from(t).where(w))[0].n;
@@ -467,15 +471,17 @@ class PortalAdminController {
   @Post('users/:id/approve') @HttpCode(200) @Requires('portal.gestionar') approve(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string) { return this.decideUser(a, id, 'ACTIVO'); }
   @Post('users/:id/reject') @HttpCode(200) @Requires('portal.gestionar') reject(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() b: DecideDto) { return this.decideUser(a, id, 'RECHAZADO', b.note); }
   @Post('users/:id/active') @HttpCode(200) @Requires('portal.gestionar') async active(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() b: { active: boolean }) { await this.db.update(portalUsers).set({ active: !!b.active }).where(and(eq(portalUsers.id, id), eq(portalUsers.companyId, a.companyId))); await this.audit.log(this.db, a, { action: 'PORTAL_USUARIO_ACTIVO', entity: 'portal_user', entityId: id, after: { active: !!b.active } }); return { ok: true }; }
-  @Post('users/:id/reset-code') @HttpCode(200) @Requires('portal.gestionar') async resetCode(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string) {
+  @Post('users/:id/reset-code') @HttpCode(200) @Requires('portal.gestionar') async resetCode(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() b: ResetCodeDto) {
     const [u] = await this.db.select().from(portalUsers).where(and(eq(portalUsers.id, id), eq(portalUsers.companyId, a.companyId))); if (!u) throw new NotFoundException('Usuario inexistente');
     const code = this.code(); await this.db.update(portalUsers).set({ resetHash: await bcrypt.hash(code, 10), resetExpires: new Date(Date.now() + 24 * 3600_000) }).where(eq(portalUsers.id, id)); await this.audit.log(this.db, a, { action: 'PORTAL_CODIGO_RECUPERO', entity: 'portal_user', entityId: id });
-    return { code, expiresInHours: 24, note: 'Entregá el código al cliente por un canal seguro (se muestra una sola vez).' };
+    const email = b?.sendEmail ? await this.mailCode(a, u.customerId, 'Código para recuperar tu contraseña', `Hola ${u.fullName}. Tu código para cambiar la contraseña del portal es ${code}. Vale 24 horas.`) : undefined;
+    return { code, email, expiresInHours: 24, note: 'Entregá el código al cliente por un canal seguro (se muestra una sola vez).' };
   }
   @Post('invites') @Requires('portal.gestionar') async invite(@CurrentActor() a: Actor, @Body() b: InviteDto) {
     const [c] = await this.db.select().from(customers).where(and(eq(customers.id, b.customerId), eq(customers.companyId, a.companyId))); if (!c) throw new NotFoundException('Cliente inexistente'); if (!c.cuit) throw new BadRequestException('El cliente necesita CUIT para registrarse en el portal');
     const code = this.code(); await this.db.insert(portalInvites).values({ companyId: a.companyId, customerId: c.id, codeHash: await bcrypt.hash(code, 10), expiresAt: new Date(Date.now() + 7 * 86400_000), createdById: a.id }); await this.audit.log(this.db, a, { action: 'PORTAL_INVITACION', entity: 'customer', entityId: c.id });
-    return { code, cuit: c.cuit, customer: c.tradeName, expiresInDays: 7, note: 'El código se muestra una sola vez. El cliente se registra con su CUIT y este código.' };
+    const email = b.sendEmail ? await this.mailCode(a, c.id, 'Tu acceso al portal de clientes', `Hola ${c.tradeName}. Para registrarte en el portal de pedidos usá tu CUIT y este código de invitación: ${code}. Vale 7 días.`) : undefined;
+    return { code, email, cuit: c.cuit, customer: c.tradeName, expiresInDays: 7, note: 'El código se muestra una sola vez. El cliente se registra con su CUIT y este código.' };
   }
   @Get('change-requests') @Requires('portal.gestionar') async changeRequests(@CurrentActor() a: Actor, @Query('status') status?: string) {
     return this.db.select({ r: customerChangeRequests, customer: customers.tradeName, current: sql`jsonb_build_object('tradeName', ${customers.tradeName}, 'legalName', ${customers.legalName}, 'cuit', ${customers.cuit}, 'taxStatus', ${customers.taxStatus}, 'address', ${customers.address})` }).from(customerChangeRequests).innerJoin(customers, eq(customers.id, customerChangeRequests.customerId)).where(and(eq(customerChangeRequests.companyId, a.companyId), eq(customerChangeRequests.status, status ?? 'PENDIENTE'))).orderBy(desc(customerChangeRequests.createdAt));
@@ -526,5 +532,5 @@ class PortalAdminController {
   @Delete('customers/:id/contacts/:contactId') @Requires('clientes.gestionar') async delContact(@Param('id', ParseUUIDPipe) id: string, @Param('contactId', ParseUUIDPipe) contactId: string) { await this.db.delete(customerContacts).where(and(eq(customerContacts.id, contactId), eq(customerContacts.customerId, id))); return { ok: true }; }
 }
 
-@Module({ imports: [AccountsModule, SalesModule], providers: [PortalService, PortalGuard], controllers: [PortalAuthController, PortalController, PortalImageController, PortalAdminController] })
+@Module({ imports: [AccountsModule, SalesModule, CommsModule], providers: [PortalService, PortalGuard], controllers: [PortalAuthController, PortalController, PortalImageController, PortalAdminController] })
 export class PortalModule {}

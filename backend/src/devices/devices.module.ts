@@ -3,10 +3,11 @@ import { IsArray, IsBoolean, IsIn, IsInt, IsNumberString, IsObject, IsOptional, 
 import { createHash, randomBytes } from 'crypto';
 import { and, asc, desc, eq, isNotNull, lt } from 'drizzle-orm';
 import { DB, Db } from '../db/db';
-import { barcodeFormats, deviceEvents, devices, labelTemplates, products, scaleReadings } from '../db/schema';
+import { coldChambers, barcodeFormats, deviceEvents, devices, labelTemplates, products, scaleReadings } from '../db/schema';
 import { Actor, CurrentActor, Public, Requires } from '../common/context';
 import { AuditService } from '../audit/audit.service';
 import { D, money, todayAR } from '../common/money';
+import { logTemperature } from '../quality/temperature';
 import { ean13Check } from '../scale/scale.module';
 import { resolvePrices } from '../accounts/accounts.module';
 import { customers } from '../db/schema';
@@ -22,7 +23,7 @@ export const MODEL_CATALOG = [
   { manufacturer: 'Genérico', model: 'Simulador', adapter: 'DISPONIBLE', note: 'Para probar el circuito completo sin balanza física.' },
   { manufacturer: 'Genérico', model: 'Carga manual', adapter: 'DISPONIBLE', note: 'El operador tipea el peso (sin lectura automática).' },
 ];
-const KINDS = ['BALANZA', 'IMPRESORA', 'LECTOR', 'OTRO'];
+const KINDS = ['BALANZA', 'IMPRESORA', 'LECTOR', 'SENSOR', 'OTRO'];
 const PROTOCOLS = ['MANUAL', 'SIMULADOR', 'ADAPTADOR_FABRICANTE'];
 const CONN = ['RS232', 'USB', 'ETHERNET', 'WIFI', 'BLUETOOTH', 'OTRA'];
 const DEFAULT_MAX_AGE = 3; // segundos: una lectura más vieja no se acepta como actual
@@ -57,6 +58,7 @@ class ReadingDto { @IsIn(['OK', 'DESCONECTADA', 'ERROR']) status!: string; @IsOp
 class AckDto { @IsBoolean() ok!: boolean; @IsOptional() @IsInt() items?: number; @IsOptional() @IsString() error?: string }
 class FormatDto { @IsString() @Length(2, 80) name!: string; @IsOptional() @IsString() manufacturer?: string; @IsOptional() @IsString() model?: string; @IsString() @Length(1, 6) prefix!: string; @IsInt() @Min(1) @Max(10) idDigits!: number; @IsIn(['WEIGHT', 'AMOUNT']) valueKind!: string; @IsInt() @Min(1) @Max(10) valueDigits!: number; @IsInt() @Min(0) @Max(4) decimals!: number; @IsIn(['EAN13', 'NONE']) checkDigit!: string; @IsOptional() @IsBoolean() verified?: boolean }
 class UpdateFormatDto { @IsOptional() @IsBoolean() active?: boolean; @IsOptional() @IsBoolean() verified?: boolean; @IsOptional() @IsString() name?: string }
+class SensorDto { @IsNumberString() temperature!: string; @IsOptional() @IsString() measuredAt?: string }
 class ParseDto { @IsString() @Length(4, 60) code!: string }
 class LabelDto { @IsUUID() productId!: string; @IsOptional() @IsNumberString() weightKg?: string; @IsOptional() @IsString() lotCode?: string; @IsOptional() @IsUUID() formatId?: string; @IsOptional() @IsUUID() templateId?: string; @IsOptional() @IsString() packedDate?: string }
 class TemplateDto { @IsString() @Length(2, 80) name!: string; @IsInt() @Min(20) @Max(200) widthMm!: number; @IsInt() @Min(15) @Max(200) heightMm!: number; @IsArray() @IsString({ each: true }) fields!: string[]; @IsOptional() @IsUUID() formatId?: string }
@@ -162,7 +164,7 @@ class DevicesController {
   @Post() @Requires('dispositivos.gestionar') async create(@CurrentActor() a: Actor, @Body() b: DeviceDto) {
     const [dup] = await this.db.select({ id: devices.id }).from(devices).where(and(eq(devices.companyId, a.companyId), eq(devices.code, b.code))); if (dup) throw new ConflictException('Ya existe un dispositivo con ese código');
     if (b.connection?.type && !CONN.includes(b.connection.type)) throw new BadRequestException('Tipo de conexión inválido');
-    const key = b.kind === 'BALANZA' && b.protocol !== 'MANUAL' ? newKey() : null;
+    const key = (b.kind === 'BALANZA' || b.kind === 'SENSOR') && b.protocol !== 'MANUAL' ? newKey() : null;
     const d = await this.db.transaction(async (tx) => {
       const [x] = await tx.insert(devices).values({ ...b, companyId: a.companyId, protocol: b.protocol ?? 'MANUAL', connection: b.connection ?? {}, config: b.config ?? {}, keyHash: key ? sha(key) : null }).returning();
       await this.svc.event(tx, x.id, 'CONFIG', true, 'Alta del dispositivo'); await this.audit.log(tx, a, { action: 'DISPOSITIVO_CREAR', entity: 'device', entityId: x.id, after: { code: b.code, kind: b.kind, model: b.model } }); return x;
@@ -223,6 +225,17 @@ class ConnectorController {
       await tx.delete(scaleReadings).where(and(eq(scaleReadings.deviceId, d.id), lt(scaleReadings.createdAt, new Date(Date.now() - 24 * 3600_000))));
     });
     return { ok: true };
+  }
+  /** Sensor de temperatura: el conector envía la lectura y se asocia a la cámara configurada en `config.chamberId`. */
+  @Post('temperature') @HttpCode(200) async temperature(@DeviceReq() d: typeof devices.$inferSelect, @Body() b: SensorDto) {
+    if (d.kind !== 'SENSOR') throw new BadRequestException('El dispositivo no es un sensor');
+    const chamberId = (d.config as any)?.chamberId; const [c] = chamberId ? await this.db.select().from(coldChambers).where(and(eq(coldChambers.id, chamberId), eq(coldChambers.companyId, d.companyId))) : [];
+    if (!c) throw new BadRequestException('El sensor no tiene una cámara asociada (config.chamberId)');
+    const r = await this.db.transaction(async (tx) => {
+      await tx.update(devices).set({ lastSeenAt: new Date(), lastStatus: 'OK' }).where(eq(devices.id, d.id));
+      return logTemperature(tx, { companyId: d.companyId }, { chamberId: c.id, phase: 'CAMARA', temperature: b.temperature, min: c.minTemp, max: c.maxTemp, source: 'SENSOR', deviceId: d.id, measuredAt: b.measuredAt ? new Date(b.measuredAt) : undefined });
+    });
+    return { ok: true, inRange: r.inRange };
   }
   @Get('plu') async plu(@DeviceReq() d: typeof devices.$inferSelect) {
     const rows = await this.db.select().from(products).where(and(eq(products.companyId, d.companyId), eq(products.active, true), eq(products.soldByWeight, true), isNotNull(products.scalePlu))).orderBy(asc(products.scalePlu));

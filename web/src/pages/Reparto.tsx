@@ -3,6 +3,14 @@ import { get, NetworkError, newId, post } from '../api';
 import { kvGet, kvSet, outboxAdd } from '../offline';
 import { Badge, Btn, Card, Field, Modal, Page, Stat, useAction, useToast } from '../ui';
 import { money, today } from '../format';
+import { useSession } from '../session';
+
+function RunTemps({ runId }: { runId: string }) {
+  const { can } = useSession(); const { run, busy } = useAction(); const [t, setT] = useState(''); const [phase, setPhase] = useState('RECORRIDO'); const [s, setS] = useState<any>(null);
+  const load = () => get(`/quality/runs/${runId}/temperatures`).then(setS).catch(() => setS(null)); useEffect(() => { load(); }, [runId]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!can('calidad.registrar')) return null;
+  return <Card title="Temperatura del vehículo"><div className="row"><select value={phase} onChange={(e) => setPhase(e.target.value)}><option value="SALIDA">Salida</option><option value="RECORRIDO">En recorrido</option><option value="LLEGADA">Llegada</option></select><input inputMode="decimal" placeholder="°C" style={{ width: 80 }} value={t} onChange={(e) => setT(e.target.value.replace(',', '.'))} /><Btn disabled={busy || !/^-?\d+(\.\d)?$/.test(t)} onClick={() => run(async () => { const r = await post(`/quality/runs/${runId}/temperatures`, { phase, temperature: t }); setT(''); load(); if (!r.inRange) throw new Error('Temperatura FUERA DE RANGO: se avisó a calidad'); }, 'Registrada')}>Registrar</Btn></div>{s && <p className="muted">Salida {s.departure ?? '—'} °C · llegada {s.arrival ?? '—'} °C · fuera de rango: {s.outOfRangeReadings}</p>}</Card>;
+}
 const TONE: any = { PENDIENTE: 'gray', ENTREGADA: 'green', PARCIAL: 'amber', NO_ENTREGADA: 'red' };
 export default function Reparto() {
   const toast = useToast(); const { run, busy } = useAction(); const [run0, setRun] = useState<any>(null); const [sug, setSug] = useState<any[]>([]); const [offline, setOffline] = useState(false); const [stop, setStop] = useState<any>(null); const [collect, setCollect] = useState(''); const [lines, setLines] = useState<Record<string, string>>({}); const [note, setNote] = useState('');
@@ -23,6 +31,7 @@ export default function Reparto() {
   if (!run0) return <Page title="Mi reparto"><div className="card muted pad center">No tenés un reparto asignado para hoy.</div></Page>;
   const done = run0.stops.filter((s: any) => s.status !== 'PENDIENTE').length;
   return <Page title="Mi reparto" actions={<>{offline && <Badge tone="amber">Sin conexión</Badge>}{run0.status === 'PLANIFICADA' && <Btn disabled={busy} onClick={() => run(() => post(`/runs/${run0.id}/start`), 'Reparto iniciado').then(load)}>Iniciar reparto</Btn>}{run0.status === 'EN_CURSO' && <><Btn kind="ghost" onClick={() => run(async () => { const r = await post(`/runs/${run0.id}/suggest-reorder`); if (!r.suggestion) toast(r.reason ?? 'Ya está bien ordenado'); else await load(); })}>¿Hay mejor orden?</Btn><Btn disabled={busy || done < run0.stops.length} onClick={() => run(() => post(`/runs/${run0.id}/close`), 'Reparto cerrado').then(load)}>Cerrar reparto</Btn></>}</>}>
+    {!offline && <RunTemps runId={run0.id} />}
     <div className="grid g3" style={{ marginBottom: 12 }}><Stat label="Paradas" value={`${done} / ${run0.stops.length}`} /><Stat label="Estado" value={run0.status.replace('_', ' ')} /></div>
     {sug.map((s) => <div key={s.id} className="alert warn"><b>Sugerencia:</b> un orden distinto ahorra unos {s.payload.savedKm} km. Es solo una sugerencia, vos decidís.<div className="row" style={{ marginTop: 8 }}><Btn className="sm" onClick={() => run(() => decide(s, true))}>Aceptar</Btn><Btn kind="ghost" className="sm" onClick={() => run(() => decide(s, false))}>No, sigo como está</Btn></div></div>)}
     {run0.stops.map((s: any, i: number) => <Card key={s.id}><div className="card-h"><div><b>{i + 1}. {s.customer}</b><div className="muted">{s.address ?? 'Sin dirección'}{s.phone ? ` · ${s.phone}` : ''}</div></div><Badge tone={TONE[s.status]}>{s.status.replace('_', ' ')}</Badge></div>

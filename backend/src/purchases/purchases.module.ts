@@ -12,8 +12,9 @@ import { D, money, price4 } from '../common/money';
 import { AccountsModule, AccountsService } from '../accounts/accounts.module';
 import { CashModule, CashService } from '../cash/cash.module';
 import { InventoryModule, InventoryService } from '../inventory/inventory.module';
+import { QualityModule, QualityService } from '../quality/quality.module';
 
-class LineDto { @IsUUID() productId!: string; @IsNumberString() quantity!: string; @IsNumberString() unitCost!: string; @IsOptional() @IsNumberString() packSize?: string; @IsOptional() @IsString() lotCode?: string; @IsOptional() @IsString() expiryDate?: string }
+class LineDto { @IsUUID() productId!: string; @IsNumberString() quantity!: string; @IsNumberString() unitCost!: string; @IsOptional() @IsNumberString() packSize?: string; @IsOptional() @IsString() lotCode?: string; @IsOptional() @IsString() expiryDate?: string; @IsOptional() @IsNumberString() temperature?: string }
 class ReceiptDto {
   @IsUUID() supplierId!: string; @IsUUID() warehouseId!: string; @IsOptional() @IsIn(['REMITO', 'FACTURA_A', 'FACTURA_B', 'FACTURA_C']) docType?: string; @IsString() @Length(1, 30) docNumber!: string; @IsString() docDate!: string;
   @IsOptional() @IsNumberString() vatTotal?: string; @IsOptional() @IsString() notes?: string;
@@ -24,7 +25,7 @@ class ReasonDto { @IsString() @Length(5, 200, { message: 'Indicá el motivo (mí
 
 @Controller()
 class PurchasesController {
-  constructor(@Inject(DB) private readonly db: Db, private readonly acc: AccountsService, private readonly inv: InventoryService, private readonly cash: CashService, private readonly audit: AuditService) {}
+  constructor(@Inject(DB) private readonly db: Db, private readonly acc: AccountsService, private readonly inv: InventoryService, private readonly cash: CashService, private readonly audit: AuditService, private readonly quality: QualityService) {}
   private user(a: Actor) { return { companyId: a.companyId, userId: a.id }; }
 
   @Post('purchase-receipts') @Requires('compras.crear')
@@ -44,12 +45,13 @@ class PurchasesController {
     return this.db.transaction(async (tx) => {
       const [r] = await tx.insert(purchaseReceipts).values({ companyId: a.companyId, supplierId: s.id, warehouseId: b.warehouseId, docType, docNumber: b.docNumber, docDate: b.docDate, vatTotal: money(b.vatTotal ?? 0), total: money(total), notes: b.notes, userId: a.id }).returning();
       for (const l of lines) {
-        await tx.insert(purchaseReceiptLines).values({ receiptId: r.id, productId: l.productId, quantity: l.quantity, unitCost: price4(l.unitCost), baseQuantity: l.base, lotCode: l.lotCode, expiryDate: l.expiryDate });
+        await tx.insert(purchaseReceiptLines).values({ receiptId: r.id, productId: l.productId, quantity: l.quantity, unitCost: price4(l.unitCost), baseQuantity: l.base, lotCode: l.lotCode, expiryDate: l.expiryDate, temperature: l.temperature ? D(l.temperature).toFixed(1) : null });
         await this.inv.receive(tx, this.user(a), { warehouseId: b.warehouseId, productId: l.productId, quantity: l.base, lotCode: l.lotCode, expiryDate: l.expiryDate, supplierId: s.id, referenceType: 'purchase', referenceId: r.id, kind: 'COMPRA' });
         await tx.update(products).set({ cost: price4(l.baseCost) }).where(eq(products.id, l.productId)); // el costo vigente es el de la última compra
       }
+      const cold = await this.quality.onReception(tx, a, lines, `${docType} ${b.docNumber}`);
       await this.acc.supplierLedgerAdd(tx, this.user(a), { supplierId: s.id, kind: 'COMPRA', amount: total.toString(), receiptId: r.id });
-      await this.audit.log(tx, a, { action: 'COMPRA_CREAR', entity: 'purchase_receipt', entityId: r.id, after: { docNumber: b.docNumber, total: money(total) } }); return r;
+      await this.audit.log(tx, a, { action: 'COMPRA_CREAR', entity: 'purchase_receipt', entityId: r.id, after: { docNumber: b.docNumber, total: money(total) } }); return cold.length ? { ...r, coldChainAlerts: cold } : r;
     });
   }
   @Get('purchase-receipts') @Requires('compras.ver')
@@ -108,4 +110,4 @@ class PurchasesController {
     }); return { id, status: 'ANULADO' };
   }
 }
-@Module({ imports: [AccountsModule, CashModule, InventoryModule], controllers: [PurchasesController] }) export class PurchasesModule {}
+@Module({ imports: [AccountsModule, CashModule, InventoryModule, QualityModule], controllers: [PurchasesController] }) export class PurchasesModule {}

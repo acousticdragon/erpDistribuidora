@@ -19,12 +19,27 @@ export class AlertsService {
   /** Las alertas se calculan en el momento a partir de los datos; lo único que se guarda son las pospuestas. */
   async compute(a: Actor): Promise<Alert[]> {
     const out: Alert[] = []; const today = todayAR(); const co = a.companyId;
+    const qs = (await rowsOf(this.db, sql`select quality_settings as q from companies where id = ${co}`))[0]?.q ?? {}; const win = Math.max(10, ...((qs.expiryAlertDays as number[]) ?? [10])); const missingH = Number(qs.missingReadingHours ?? 12);
+    if (can(a, 'calidad.ver')) {
+      for (const r of await rowsOf(this.db, sql`select c.id::text as id, c.name, c.min_temp::float as mn, c.max_temp::float as mx, t.temperature::float as temp, t.measured_at, t.in_range from cold_chambers c left join lateral (select * from temperature_logs where chamber_id = c.id order by measured_at desc limit 1) t on true where c.company_id = ${co} and c.active`)) {
+        if (r.temp != null && !r.in_range) out.push({ key: `CAMARA_FUERA:${r.id}`, kind: 'CAMARA_FUERA_DE_RANGO', severity: 'CRITICA', title: `Cámara fuera de rango: ${r.name}`, detail: `Última lectura ${r.temp} °C (permitido ${r.mn} a ${r.mx} °C).`, entityType: 'chamber', entityId: r.id });
+        else if (r.temp == null || Date.now() - new Date(r.measured_at).getTime() > missingH * 3600_000) out.push({ key: `CAMARA_SIN_LECTURA:${r.id}`, kind: 'CAMARA_SIN_LECTURA', severity: 'MEDIA', title: `Sin lectura de temperatura: ${r.name}`, detail: `No hay registros en las últimas ${missingH} horas.`, entityType: 'chamber', entityId: r.id });
+      }
+      for (const r of await rowsOf(this.db, sql`select h.id::text as id, p.name, l.lot_code, h.kind, h.placed_at from quarantine_holds h join lots l on l.id = h.lot_id join products p on p.id = l.product_id where h.company_id = ${co} and h.status = 'ACTIVA'`)) {
+        const d = Math.floor((Date.now() - new Date(r.placed_at).getTime()) / 86400000);
+        out.push({ key: `CUARENTENA:${r.id}`, kind: 'CUARENTENA_ACTIVA', severity: d > 3 ? 'ALTA' : 'MEDIA', title: `En cuarentena: ${r.name} (${r.lot_code})`, detail: `Motivo ${r.kind}; hace ${d} día(s). Hay que liberarlo o descartarlo.`, entityType: 'lot', entityId: r.id });
+      }
+      for (const r of await rowsOf(this.db, sql`select x.id::text as id, x.description, x.due_date, i.number from corrective_actions x join quality_incidents i on i.id = x.incident_id where x.company_id = ${co} and x.status = 'PENDIENTE' and x.due_date is not null and x.due_date < ${today}`))
+        out.push({ key: `ACCION_VENCIDA:${r.id}`, kind: 'ACCION_CORRECTIVA_VENCIDA', severity: 'ALTA', title: `Acción correctiva vencida (incidente #${r.number})`, detail: `${r.description}. Vencía el ${r.due_date}.`, entityType: 'incident', entityId: r.id });
+      for (const r of await rowsOf(this.db, sql`select f.id::text as id, f.number, count(*) filter (where c.status = 'PENDIENTE')::int as pend from food_recalls f left join recall_customers c on c.recall_id = f.id where f.company_id = ${co} and f.status = 'ABIERTO' group by f.id`))
+        out.push({ key: `RETIRO:${r.id}`, kind: 'RETIRO_ABIERTO', severity: 'CRITICA', title: `Retiro de producto #${r.number} abierto`, detail: r.pend ? `${r.pend} cliente(s) sin notificar.` : 'Falta la disposición final o el cierre.', entityType: 'recall', entityId: r.id });
+    }
     if (can(a, 'inventario.ver')) {
       for (const r of await rowsOf(this.db, sql`select p.id::text as id, p.name, sum(sb.on_hand)::float as stock, p.min_stock::float as min from products p join stock_balances sb on sb.product_id = p.id join warehouses w on w.id = sb.warehouse_id where p.company_id = ${co} and p.active and p.min_stock > 0 ${this.bf(a, 'w.branch_id')} group by p.id having sum(sb.on_hand) <= p.min_stock order by 3`))
         out.push({ key: `STOCK_BAJO:${r.id}`, kind: 'STOCK_BAJO', severity: r.stock <= 0 ? 'CRITICA' : 'ALTA', title: r.stock <= 0 ? `Sin stock: ${r.name}` : `Stock bajo: ${r.name}`, detail: `Quedan ${r.stock} (mínimo ${r.min}).`, entityType: 'product', entityId: r.id });
-      for (const r of await rowsOf(this.db, sql`select l.id::text as id, p.name, l.lot_code, l.expiry_date, sum(lb.on_hand)::float as qty from lot_balances lb join lots l on l.id = lb.lot_id join products p on p.id = l.product_id join warehouses w on w.id = lb.warehouse_id where p.company_id = ${co} and lb.on_hand > 0 and l.status = 'ACTIVO' and l.expiry_date <= ((${today}::date + 10)::text) ${this.bf(a, 'w.branch_id')} group by l.id, p.name order by l.expiry_date`)) {
+      for (const r of await rowsOf(this.db, sql`select l.id::text as id, p.name, l.lot_code, l.expiry_date, sum(lb.on_hand)::float as qty from lot_balances lb join lots l on l.id = lb.lot_id join products p on p.id = l.product_id join warehouses w on w.id = lb.warehouse_id where p.company_id = ${co} and lb.on_hand > 0 and l.status = 'ACTIVO' and l.expiry_date <= ((${today}::date + ${win}::int)::text) ${this.bf(a, 'w.branch_id')} group by l.id, p.name order by l.expiry_date`)) {
         const days = Math.round((new Date(r.expiry_date).getTime() - new Date(today).getTime()) / 86400000);
-        out.push({ key: `VENCIMIENTO:${r.id}`, kind: days < 0 ? 'LOTE_VENCIDO' : 'VENCIMIENTO_PROXIMO', severity: days < 0 ? 'CRITICA' : days <= 3 ? 'ALTA' : 'MEDIA', title: days < 0 ? `Lote vencido: ${r.name} (${r.lot_code})` : `Vence en ${days} día(s): ${r.name} (${r.lot_code})`, detail: `${r.qty} unidades en stock. Vencimiento ${r.expiry_date}.`, entityType: 'lot', entityId: r.id });
+        out.push({ key: `VENCIMIENTO:${r.id}`, kind: days < 0 ? 'LOTE_VENCIDO' : 'VENCIMIENTO_PROXIMO', severity: days < 0 ? 'CRITICA' : days <= 7 ? 'ALTA' : 'MEDIA', title: days < 0 ? `Lote vencido: ${r.name} (${r.lot_code})` : `Vence en ${days} día(s): ${r.name} (${r.lot_code})`, detail: `${r.qty} unidades en stock. Vencimiento ${r.expiry_date}.`, entityType: 'lot', entityId: r.id });
       }
     }
     if (can(a, 'cuentacorriente.ver')) {

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { get, getToken, post, setToken, setUnauthorizedHandler } from './api';
 import { flush, onOutboxChange, outboxList } from './offline';
 import { Me, SessionCtx } from './session';
-import { Btn, Field, ToastProvider, useAction } from './ui';
+import { Btn, Field, Modal, ToastProvider, useAction } from './ui';
 import Dashboard from './pages/Dashboard';
 import Sell from './pages/Sell';
 import Preventa from './pages/Preventa';
@@ -22,6 +22,8 @@ import Logistics from './pages/Logistics';
 import Admin from './pages/Admin';
 import PortalAdmin from './pages/PortalAdmin';
 import Devices from './pages/Devices';
+import Calidad from './pages/Calidad';
+import Comms from './pages/Comms';
 import Outbox from './pages/Outbox';
 
 const ROUTES: { path: string; label: string; perm: string[]; el: () => JSX.Element; group: string }[] = [
@@ -41,6 +43,8 @@ const ROUTES: { path: string; label: string; perm: string[]; el: () => JSX.Eleme
   { path: 'contabilidad', label: 'Contabilidad', perm: ['contabilidad.ver'], el: Accounting, group: 'Finanzas' },
   { path: 'reportes', label: 'Reportes', perm: ['reportes.ver'], el: Reports, group: 'Análisis' },
   { path: 'alertas', label: 'Alertas y reposición', perm: ['alertas.ver'], el: Alerts, group: 'Análisis' },
+  { path: 'calidad', label: 'Calidad y frío', perm: ['calidad.ver'], el: Calidad, group: 'Gestión' },
+  { path: 'comunicaciones', label: 'Comunicaciones', perm: ['comunicaciones.ver'], el: Comms, group: 'Gestión' },
   { path: 'dispositivos', label: 'Dispositivos', perm: ['dispositivos.ver'], el: Devices, group: 'Gestión' },
   { path: 'portal', label: 'Portal de clientes', perm: ['portal.gestionar', 'reclamos.gestionar'], el: PortalAdmin, group: 'Gestión' },
   { path: 'admin', label: 'Configuración', perm: ['organizacion.gestionar', 'usuarios.ver'], el: Admin, group: 'Sistema' },
@@ -48,11 +52,13 @@ const ROUTES: { path: string; label: string; perm: string[]; el: () => JSX.Eleme
 const useHash = () => { const [h, setH] = useState(() => location.hash.slice(2) || ''); useEffect(() => { const f = () => setH(location.hash.slice(2) || ''); window.addEventListener('hashchange', f); return () => window.removeEventListener('hashchange', f); }, []); return h; };
 
 function Login({ onLogin }: { onLogin: (m: Me) => void }) {
-  const [u, setU] = useState(''); const [p, setP] = useState(''); const { run, busy } = useAction();
+  const [u, setU] = useState(''); const [p, setP] = useState(''); const { run, busy } = useAction(); const [rec, setRec] = useState<any>(null);
   const submit = async (e: React.FormEvent) => { e.preventDefault(); const r = await run(() => post('/auth/login', { username: u, password: p })); if (r) { setToken(r.token); onLogin(await get('/auth/me')); } };
   return <div className="login"><form className="card login-card" onSubmit={submit}><h1>ERP Distribuidora</h1><p className="muted">Ingresá con tu usuario</p>
     <Field label="Usuario"><input value={u} onChange={(e) => setU(e.target.value)} autoFocus autoCapitalize="none" autoComplete="username" /></Field>
-    <Field label="Contraseña"><input type="password" value={p} onChange={(e) => setP(e.target.value)} autoComplete="current-password" /></Field><Btn disabled={busy || !u || !p}>{busy ? 'Ingresando…' : 'Ingresar'}</Btn></form></div>;
+    <Field label="Contraseña"><input type="password" value={p} onChange={(e) => setP(e.target.value)} autoComplete="current-password" /></Field><Btn disabled={busy || !u || !p}>{busy ? 'Ingresando…' : 'Ingresar'}</Btn><p className="muted" style={{ marginTop: 10 }}><a href="#" onClick={(e) => { e.preventDefault(); setRec({ username: u, step: 1 }); }}>Olvidé mi contraseña</a></p></form>
+    {rec && <Modal title="Recuperar contraseña" onClose={() => setRec(null)}>{rec.step === 1 ? <><p className="muted">Te enviamos un código al email cargado en tu usuario.</p><Field label="Usuario"><input value={rec.username} onChange={(e) => setRec({ ...rec, username: e.target.value })} /></Field><Btn disabled={busy || !rec.username} onClick={() => run(async () => { await post('/auth/forgot', { username: rec.username }); setRec({ ...rec, step: 2 }); }, 'Si el usuario tiene email, el código va en camino')}>Enviar código</Btn></>
+      : <><Field label="Código recibido"><input value={rec.code ?? ''} onChange={(e) => setRec({ ...rec, code: e.target.value })} /></Field><Field label="Contraseña nueva (mínimo 10 caracteres)"><input type="password" value={rec.password ?? ''} onChange={(e) => setRec({ ...rec, password: e.target.value })} /></Field><Btn disabled={busy || !rec.code || (rec.password ?? '').length < 10} onClick={() => run(async () => { await post('/auth/reset', { username: rec.username, code: rec.code, password: rec.password }); setRec(null); }, 'Contraseña cambiada: ya podés ingresar')}>Cambiar contraseña</Btn></>}</Modal>}</div>;
 }
 
 function Shell({ me, logout }: { me: Me; logout: () => void }) {

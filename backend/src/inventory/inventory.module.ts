@@ -2,7 +2,7 @@ import { BadRequestException, Body, ConflictException, Controller, ForbiddenExce
 import { IsIn, IsNumberString, IsOptional, IsString, IsUUID, Length } from 'class-validator';
 import { SQL, and, asc, eq, gt, inArray, sql } from 'drizzle-orm';
 import { DB, Db, Executor } from '../db/db';
-import { branches, lotBalances, lots, products, stockBalances, stockMovements, warehouses } from '../db/schema';
+import { branches, quarantineHolds, lotBalances, lots, products, stockBalances, stockMovements, warehouses } from '../db/schema';
 import { AuditService } from '../audit/audit.service';
 import { Actor, CurrentActor, Requires, can } from '../common/context';
 import { assertBranch, branchScope, NIL } from '../common/scope';
@@ -152,6 +152,11 @@ class InventoryController {
   async lotStatus(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() b: LotStatusDto) {
     const [l] = await this.db.select({ l: lots, companyId: products.companyId }).from(lots).innerJoin(products, eq(products.id, lots.productId)).where(eq(lots.id, id));
     if (!l || l.companyId !== a.companyId) throw new NotFoundException('Lote inexistente');
+    if (b.status === 'ACTIVO') {
+      const [h] = await this.db.select({ id: quarantineHolds.id }).from(quarantineHolds).where(and(eq(quarantineHolds.lotId, id), eq(quarantineHolds.status, 'ACTIVA'))).limit(1);
+      if (h) throw new ConflictException('El lote tiene un bloqueo de calidad activo: se libera desde Calidad → Cuarentena');
+      if (l.l.expiryDate && l.l.expiryDate < todayAR()) throw new ConflictException('El lote está vencido: no se puede reactivar');
+    }
     await this.db.transaction(async (tx) => {
       if (b.status === 'BAJA') { // se da de baja el saldo que queda (vencido o en mal estado)
         const bals = await tx.select().from(lotBalances).where(and(eq(lotBalances.lotId, id), gt(lotBalances.onHand, '0')));
