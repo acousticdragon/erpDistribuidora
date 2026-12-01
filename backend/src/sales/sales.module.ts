@@ -9,6 +9,7 @@ import { Actor, CurrentActor, Requires, can } from '../common/context';
 import { assertBranch, branchScope, NIL } from '../common/scope';
 import { D, money, price4, qty3 } from '../common/money';
 import { notify } from '../portal/notify';
+import { onMyRoute } from '../common/portfolio';
 import { AccountsModule, AccountsService, ownPortfolio, resolvePrices } from '../accounts/accounts.module';
 import { CashModule, CashService } from '../cash/cash.module';
 import { InventoryModule, InventoryService } from '../inventory/inventory.module';
@@ -41,7 +42,7 @@ export class SalesService {
     const [pos] = await this.db.select({ p: pointsOfSale, companyId: branches.companyId }).from(pointsOfSale).innerJoin(branches, eq(branches.id, pointsOfSale.branchId)).where(eq(pointsOfSale.id, b.pointOfSaleId));
     if (!pos || pos.companyId !== a.companyId) throw new NotFoundException('El punto de venta no existe'); if (!pos.p.active) throw new BadRequestException('El punto de venta está inactivo'); assertBranch(a, pos.p.branchId);
     const customer = await this.acc.customer(this.db, a, b.customerId); if (!customer.active) throw new BadRequestException('El cliente está inactivo');
-    if (ownPortfolio(a) && customer.kind !== 'CONSUMIDOR_FINAL' && customer.salespersonId !== a.id) throw new ForbiddenException('Ese cliente no es de tu cartera');
+    if (ownPortfolio(a) && customer.kind !== 'CONSUMIDOR_FINAL' && customer.salespersonId !== a.id && !(await onMyRoute(this.db, a, customer.id))) throw new ForbiddenException('Ese cliente no es de tu cartera');
     const deferred = b.paymentTerm === 'CUENTA_CORRIENTE' || origin === 'PREVENTA' || origin === 'PORTAL';
     if (b.paymentTerm === 'CUENTA_CORRIENTE' && customer.kind === 'CONSUMIDOR_FINAL') throw new BadRequestException('Consumidor final no puede comprar a cuenta corriente');
     const [co] = await this.db.select().from(companies).where(eq(companies.id, a.companyId));

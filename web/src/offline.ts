@@ -1,7 +1,7 @@
 // Bandeja de salida local (IndexedDB): lo que se hace sin conexión se guarda acá y se envía a /api/sync cuando vuelve la red.
 // Cada ítem lleva un clientRequestId: si se envía dos veces, el servidor lo reconoce y no duplica nada.
 import { api, ApiError, NetworkError } from './api';
-export type OutboxKind = 'SALE' | 'VISIT' | 'STOP' | 'DECISION';
+export type OutboxKind = 'SALE' | 'VISIT' | 'STOP' | 'VSTOP' | 'DECISION';
 export type OutboxItem = { id: string; kind: OutboxKind; payload: any; createdAt: number; label: string; error?: string; rejected?: boolean };
 const DB = 'erp-offline', V = 1;
 function open(): Promise<IDBDatabase> {

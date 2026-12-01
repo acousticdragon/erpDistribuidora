@@ -19,6 +19,7 @@ import { PurchasesModule } from './purchases/purchases.module';
 import { SalesModule } from './sales/sales.module';
 import { InvoicingModule } from './invoicing/invoicing.module';
 import { LogisticsModule } from './logistics/logistics.module';
+import { TrackingModule } from './tracking/tracking.module';
 import { SyncModule } from './sync/sync.module';
 import { TreasuryModule } from './treasury/treasury.module';
 import { AccountingModule } from './accounting/accounting.module';
@@ -38,7 +39,7 @@ const statics = existsSync(webDist) ? [ServeStaticModule.forRoot({ rootPath: web
 @Module({
   imports: [
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: Number(process.env.RATE_LIMIT ?? 600) }]),
-    DbModule, AuditModule, AuthModule, UsersModule, OrganizationModule, CatalogModule, InventoryModule, ScaleModule, CashModule, AccountsModule, PurchasesModule, SalesModule, InvoicingModule, LogisticsModule, SyncModule, TreasuryModule, AccountingModule, BiModule, AlertsModule, DashboardModule, PortalModule, DevicesModule, QualityModule, CommsModule, SystemModule,
+    DbModule, AuditModule, AuthModule, UsersModule, OrganizationModule, CatalogModule, InventoryModule, ScaleModule, CashModule, AccountsModule, PurchasesModule, SalesModule, InvoicingModule, LogisticsModule, TrackingModule, SyncModule, TreasuryModule, AccountingModule, BiModule, AlertsModule, DashboardModule, PortalModule, DevicesModule, QualityModule, CommsModule, SystemModule,
     ...statics,
   ],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],

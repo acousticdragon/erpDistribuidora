@@ -1,31 +1,33 @@
 import { Body, Controller, Get, HttpCode, Inject, Module, Post, Query } from '@nestjs/common';
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsIn, IsObject, IsOptional, IsString, Length, ValidateNested } from 'class-validator';
-import { and, desc, eq, gte, inArray } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, or } from 'drizzle-orm';
 import { DB, Db } from '../db/db';
 import { branches, companies, customers, pointsOfSale, visits } from '../db/schema';
 import { branchScope, NIL } from '../common/scope';
 import { Actor, CurrentActor, Requires, can } from '../common/context';
+import { onMyRoute, routeCustomerIds } from '../common/portfolio';
 import { ownPortfolio } from '../accounts/accounts.module';
 import { SalesModule, SalesService } from '../sales/sales.module';
 import { LogisticsModule, LogisticsService } from '../logistics/logistics.module';
+import { TrackingModule, TrackingService } from '../tracking/tracking.module';
 import { priceListItems, products } from '../db/schema';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 
 class VisitDto { customerId!: string; result!: string; note?: string; lat?: string; lng?: string; clientRequestId!: string }
-class SyncItem { @IsString() @Length(8, 80) clientRequestId!: string; @IsIn(['SALE', 'VISIT', 'STOP', 'DECISION']) kind!: string; @IsObject() payload!: any }
+class SyncItem { @IsString() @Length(8, 80) clientRequestId!: string; @IsIn(['SALE', 'VISIT', 'STOP', 'VSTOP', 'DECISION']) kind!: string; @IsObject() payload!: any }
 class SyncBatch { @IsArray() @ArrayMaxSize(200) @ValidateNested({ each: true }) @Type(() => SyncItem) items!: SyncItem[]; @IsOptional() @IsString() deviceId?: string }
 const VISIT_RESULTS = ['PEDIDO', 'SIN_PEDIDO', 'CERRADO', 'AUSENTE'];
 
 @Controller()
 class SyncController {
-  constructor(@Inject(DB) private readonly db: Db, private readonly sales: SalesService, private readonly hooks: LogisticsService) {}
+  constructor(@Inject(DB) private readonly db: Db, private readonly sales: SalesService, private readonly hooks: LogisticsService, private readonly track: TrackingService) {}
 
   async visit(a: Actor, p: VisitDto) {
     if (!VISIT_RESULTS.includes(p.result)) throw new ForbiddenException('Resultado de visita inválido');
     if (p.clientRequestId) { const [d] = await this.db.select().from(visits).where(eq(visits.clientRequestId, p.clientRequestId)); if (d) return { ...d, duplicate: true }; }
     const [c] = await this.db.select().from(customers).where(and(eq(customers.id, p.customerId), eq(customers.companyId, a.companyId))); if (!c) throw new NotFoundException('Cliente inexistente');
-    if (ownPortfolio(a) && c.salespersonId !== a.id) throw new ForbiddenException('Ese cliente no es de tu cartera');
+    if (ownPortfolio(a) && c.salespersonId !== a.id && !(await onMyRoute(this.db, a, c.id))) throw new ForbiddenException('Ese cliente no es de tu cartera');
     const [v] = await this.db.insert(visits).values({ companyId: a.companyId, customerId: c.id, userId: a.id, result: p.result, note: p.note, lat: p.lat, lng: p.lng, clientRequestId: p.clientRequestId }).returning(); return v;
   }
   @Post('visits') @Requires('visitas.registrar') visitHttp(@CurrentActor() a: Actor, @Body() b: VisitDto) { return this.visit(a, b); }
@@ -42,8 +44,10 @@ class SyncController {
     for (const it of b.items) {
       try {
         let r: any;
-        if (it.kind === 'SALE') { if (!can(a, 'ventas.crear')) throw new ForbiddenException('Sin permiso para vender'); r = await this.sales.create(a, { ...it.payload, clientRequestId: it.clientRequestId, deviceId: b.deviceId ?? it.payload.deviceId, origin: it.payload.origin ?? 'OFFLINE' }, { force: true }); }
-        else if (it.kind === 'VISIT') { if (!can(a, 'visitas.registrar')) throw new ForbiddenException('Sin permiso'); r = await this.visit(a, { ...it.payload, clientRequestId: it.clientRequestId }); }
+        if (it.kind === 'SALE') { if (!can(a, 'ventas.crear')) throw new ForbiddenException('Sin permiso para vender'); r = await this.sales.create(a, { ...it.payload, clientRequestId: it.clientRequestId, deviceId: b.deviceId ?? it.payload.deviceId, origin: it.payload.origin ?? 'OFFLINE' }, { force: true });
+          if (!r?.duplicate) { const g = it.payload.geo ?? {}; await this.track.record(this.db, a, { runId: await this.hooks.activeRunId(a), kind: 'PEDIDO', customerId: r.customerId ?? it.payload.customerId, saleId: r.id, amount: r.total, lat: g.lat, lng: g.lng, accuracy: g.accuracy, clientRequestId: `${it.clientRequestId}-ev` }); } }
+        else if (it.kind === 'VISIT') { if (!can(a, 'visitas.registrar')) throw new ForbiddenException('Sin permiso'); r = await this.visit(a, { ...it.payload, clientRequestId: it.clientRequestId }); await this.track.record(this.db, a, { runId: await this.hooks.activeRunId(a), kind: 'VISITA', customerId: it.payload.customerId, result: it.payload.result, note: it.payload.note, lat: it.payload.lat, lng: it.payload.lng, clientRequestId: `${it.clientRequestId}-ev` }); }
+        else if (it.kind === 'VSTOP') { if (!can(a, 'visitas.registrar')) throw new ForbiddenException('Sin permiso'); r = await this.hooks.visitStop(a, { ...it.payload, clientRequestId: it.clientRequestId }); }
         else if (it.kind === 'STOP') { if (!can(a, 'logistica.repartir')) throw new ForbiddenException('Sin permiso'); r = await this.hooks.stop(a, { ...it.payload, clientRequestId: it.clientRequestId }); }
         else r = await this.hooks.decision(a, it.payload);
         results.push({ clientRequestId: it.clientRequestId, kind: it.kind, ok: true, id: r?.id, duplicate: !!r?.duplicate });
@@ -55,12 +59,13 @@ class SyncController {
   @Get('sync/bootstrap') @Requires('ventas.crear')
   async bootstrap(@CurrentActor() a: Actor) {
     const prods = await this.db.select({ id: products.id, code: products.code, name: products.name, barcode: products.barcode, price: products.price, vatRate: products.vatRate, soldByWeight: products.soldByWeight, scalePlu: products.scalePlu }).from(products).where(and(eq(products.companyId, a.companyId), eq(products.active, true)));
+    const mine = ownPortfolio(a) ? await routeCustomerIds(this.db, a) : [];
     const cs = await this.db.select({ id: customers.id, code: customers.code, name: customers.tradeName, kind: customers.kind, priceListId: customers.priceListId, address: customers.address, lat: customers.lat, lng: customers.lng, creditLimit: customers.creditLimit, creditBlocked: customers.creditBlocked }).from(customers)
-      .where(and(eq(customers.companyId, a.companyId), eq(customers.active, true), ...(ownPortfolio(a) ? [eq(customers.salespersonId, a.id)] : [])));
+      .where(and(eq(customers.companyId, a.companyId), eq(customers.active, true), ...(ownPortfolio(a) ? [or(eq(customers.salespersonId, a.id), inArray(customers.id, mine.length ? mine : [NIL]))!] : [])));
     const lists = [...new Set(cs.map((c) => c.priceListId).filter(Boolean))] as string[]; const items = lists.length ? await this.db.select().from(priceListItems).where(inArray(priceListItems.priceListId, lists)) : [];
     const company = await this.db.select().from(companies).where(eq(companies.id, a.companyId));
     const sc = branchScope(a); const pos = await this.db.select({ id: pointsOfSale.id, name: pointsOfSale.name, branchId: pointsOfSale.branchId }).from(pointsOfSale).innerJoin(branches, eq(branches.id, pointsOfSale.branchId)).where(and(eq(branches.companyId, a.companyId), eq(pointsOfSale.active, true), ...(sc ? [inArray(pointsOfSale.branchId, sc.length ? sc : [NIL])] : [])));
     return { pointsOfSale: pos, generatedAt: new Date().toISOString(), validHours: company[0].offlinePriceHours, products: prods, customers: cs, priceListItems: items };
   }
 }
-@Module({ imports: [SalesModule, LogisticsModule], controllers: [SyncController] }) export class SyncModule {}
+@Module({ imports: [SalesModule, LogisticsModule, TrackingModule], controllers: [SyncController] }) export class SyncModule {}

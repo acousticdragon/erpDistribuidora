@@ -171,7 +171,11 @@ export const visits = pgTable('visits', {
 });
 
 // ---------------------------------------------------------------- Logística
-export const deliveryRoutes = pgTable('delivery_routes', { id: id(), companyId: uuid('company_id').notNull().references(() => companies.id), code: text('code').notNull(), name: text('name').notNull(), startTime: text('start_time').notNull().default('07:00'), active: boolean('active').notNull().default(true) }, (t) => [uniqueIndex('routes_company_code').on(t.companyId, t.code)]);
+export const deliveryRoutes = pgTable('delivery_routes', { id: id(), companyId: uuid('company_id').notNull().references(() => companies.id), code: text('code').notNull(), name: text('name').notNull(), startTime: text('start_time').notNull().default('07:00'), active: boolean('active').notNull().default(true),
+  kind: text('kind').notNull().default('REPARTO'), // REPARTO | PREVENTA
+  weekday: integer('weekday'), // 1 = lunes ... 7 = domingo; null = sin día fijo
+  defaultUserId: uuid('default_user_id').references(() => users.id), // chofer/preventista habitual de esta ruta
+}, (t) => [uniqueIndex('routes_company_code').on(t.companyId, t.code)]);
 export const deliveryRuns = pgTable('delivery_runs', {
   id: id(), companyId: uuid('company_id').notNull().references(() => companies.id), routeId: uuid('route_id').notNull().references(() => deliveryRoutes.id), date: text('date').notNull(), driverId: uuid('driver_id').references(() => users.id),
   status: text('status').notNull().default('PLANIFICADA'), // PLANIFICADA | EN_CURSO | CERRADA
@@ -183,6 +187,30 @@ export const runStops = pgTable('run_stops', {
   seq: integer('seq').notNull(), status: text('status').notNull().default('PENDIENTE'), // PENDIENTE | ENTREGADA | PARCIAL | NO_ENTREGADA
   etaSeconds: integer('eta_seconds'), arrivedAt: timestamp('arrived_at', { withTimezone: true }), doneAt: timestamp('done_at', { withTimezone: true }), note: text('note'), clientRequestId: text('client_request_id').unique(),
 }, (t) => [index('run_stops_run').on(t.runId, t.seq)]);
+/** Clientes fijos de una ruta semanal: se repiten en todas las jornadas de ese día hasta que se los saque. */
+export const routeCustomers = pgTable('route_customers', {
+  routeId: uuid('route_id').notNull().references(() => deliveryRoutes.id), customerId: uuid('customer_id').notNull().references(() => customers.id),
+  position: integer('position').notNull().default(0), createdAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.routeId, t.customerId] })]);
+/** Cada movimiento hecho desde el celular durante una jornada, con el lugar físico donde ocurrió. */
+export const fieldEvents = pgTable('field_events', {
+  id: id(), companyId: uuid('company_id').notNull().references(() => companies.id), userId: uuid('user_id').notNull().references(() => users.id), runId: uuid('run_id').references(() => deliveryRuns.id),
+  kind: text('kind').notNull(), // INICIO | ENTREGA | ENTREGA_PARCIAL | NO_ENTREGA | COBRO | PEDIDO | VISITA | CIERRE
+  customerId: uuid('customer_id').references(() => customers.id), saleId: uuid('sale_id'), paymentId: uuid('payment_id'), stopId: uuid('stop_id'),
+  amount: money('amount'), method: text('method'), result: text('result'), note: text('note'),
+  lat: numeric('lat', { precision: 9, scale: 6 }), lng: numeric('lng', { precision: 9, scale: 6 }), accuracy: integer('accuracy'),
+  at: createdAt(), clientRequestId: text('client_request_id').unique(),
+}, (t) => [index('field_events_run').on(t.runId, t.at), index('field_events_user').on(t.userId, t.at)]);
+/** Posición compartida en vivo por el celular (cada ~30 s mientras la jornada está en curso). */
+export const locationPings = pgTable('location_pings', {
+  id: id(), companyId: uuid('company_id').notNull().references(() => companies.id), userId: uuid('user_id').notNull().references(() => users.id), runId: uuid('run_id'),
+  lat: numeric('lat', { precision: 9, scale: 6 }).notNull(), lng: numeric('lng', { precision: 9, scale: 6 }).notNull(), accuracy: integer('accuracy'), at: createdAt(),
+}, (t) => [index('pings_user_at').on(t.userId, t.at), index('pings_run').on(t.runId, t.at)]);
+/** Rendición: lo que el sistema dice que el repartidor debe tener contra lo que entregó de verdad. */
+export const runSettlements = pgTable('run_settlements', {
+  runId: uuid('run_id').primaryKey().references(() => deliveryRuns.id), expectedCash: money('expected_cash').notNull(), expectedTransfer: money('expected_transfer').notNull().default('0'), expectedOther: money('expected_other').notNull().default('0'),
+  countedCash: money('counted_cash').notNull(), countedOther: money('counted_other').notNull().default('0'), difference: money('difference').notNull(), note: text('note'), settledById: uuid('settled_by_id').notNull().references(() => users.id), settledAt: createdAt(),
+});
 export const routeSuggestions = pgTable('route_suggestions', {
   id: id(), companyId: uuid('company_id').notNull().references(() => companies.id), runId: uuid('run_id').references(() => deliveryRuns.id), userId: uuid('user_id').notNull().references(() => users.id),
   kind: text('kind').notNull(), // REORDEN_REPARTO | PLAN_VISITAS

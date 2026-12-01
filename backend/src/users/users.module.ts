@@ -15,6 +15,7 @@ class CreateUserDto {
   @IsOptional() @IsArray() @IsUUID(undefined, { each: true }) branchIds?: string[];
 }
 class UpdateUserDto {
+  @IsOptional() @IsString() @Length(3, 40) username?: string;
   @IsOptional() @IsString() @Length(2, 80) fullName?: string; @IsOptional() @IsBoolean() active?: boolean;
   @IsOptional() @IsString() @MinLength(10) password?: string;
   @IsOptional() @IsArray() @IsUUID(undefined, { each: true }) roleIds?: string[]; @IsOptional() @IsArray() @IsUUID(undefined, { each: true }) branchIds?: string[];
@@ -61,6 +62,7 @@ class UsersController {
     if (b.active === false && id === a.id) throw new BadRequestException('No podés desactivar tu propio usuario');
     if (b.roleIds) await this.checkRolesAndBranches(a, b.roleIds, b.branchIds ?? []);
     const set: Partial<typeof users.$inferInsert> = {};
+    if (b.username && b.username.trim().toLowerCase() !== u.username) { const nuevo = b.username.trim().toLowerCase(); if (/\s/.test(nuevo)) throw new BadRequestException('El usuario no puede tener espacios'); const [ex] = await this.db.select({ id: users.id }).from(users).where(eq(users.username, nuevo)); if (ex) throw new ConflictException('Ese nombre de usuario ya existe'); set.username = nuevo; }
     if (b.fullName) set.fullName = b.fullName.trim(); if (b.active !== undefined) set.active = b.active; if (b.password) { set.passwordHash = await bcrypt.hash(b.password, 12); set.failedLogins = 0; set.lockedUntil = null; }
     await this.db.transaction(async (tx) => {
       if (Object.keys(set).length) await tx.update(users).set(set).where(eq(users.id, id));

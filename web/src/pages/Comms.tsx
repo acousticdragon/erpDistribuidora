@@ -1,3 +1,4 @@
+import { PasswordInput } from '../PasswordInput';
 import { useState } from 'react';
 import { get, post, put } from '../api';
 import { useSession } from '../session';
@@ -36,7 +37,7 @@ function Config() {
   return <Card><p className="muted">Los mails salen por el servidor SMTP de tu proveedor (Gmail, Outlook, hosting propio). WhatsApp no se envía solo: el sistema arma el mensaje y abrís el enlace.</p>
     <label><input type="checkbox" checked={cur.enabled} onChange={(e) => set('enabled', e.target.checked)} /> Envío de mails activado</label>
     <div className="inline"><Field label="Servidor SMTP"><input value={cur.host} onChange={(e) => set('host', e.target.value)} placeholder="smtp.gmail.com" /></Field><Field label="Puerto"><input inputMode="numeric" value={cur.port} onChange={(e) => set('port', Number(e.target.value) || 587)} /></Field><label><input type="checkbox" checked={cur.secure} onChange={(e) => set('secure', e.target.checked)} /> SSL directo (puerto 465)</label></div>
-    <div className="inline"><Field label="Usuario"><input value={cur.user} onChange={(e) => set('user', e.target.value)} /></Field><Field label="Contraseña" hint={s.data?.hasPass ? 'Ya hay una guardada; dejala vacía para no cambiarla' : undefined}><input type="password" value={cur.pass} onChange={(e) => set('pass', e.target.value)} /></Field></div>
+    <div className="inline"><Field label="Usuario"><input value={cur.user} onChange={(e) => set('user', e.target.value)} /></Field><Field label="Contraseña" hint={s.data?.hasPass ? 'Ya hay una guardada; dejala vacía para no cambiarla' : undefined}><PasswordInput value={cur.pass} onChange={(e) => set('pass', e.target.value)} /></Field></div>
     <Field label="Dirección de origen"><input value={cur.from} onChange={(e) => set('from', e.target.value)} placeholder="Mi Distribuidora <ventas@midistribuidora.com>" /></Field>
     <Btn disabled={busy} onClick={() => run(async () => { await put('/comms/settings', { ...cur, pass: cur.pass || undefined, host: cur.host || undefined, user: cur.user || undefined, from: cur.from || undefined }); setF(null); s.reload(); }, 'Guardado')}>Guardar</Btn>
     <h4>Probar</h4><div className="row"><input placeholder="tu@email.com" value={to} onChange={(e) => setTo(e.target.value)} /><Btn kind="ghost" disabled={busy || !to} onClick={() => run(() => post('/comms/test', { to }), 'Mail de prueba enviado')}>Enviar prueba</Btn></div></Card>;

@@ -16,6 +16,7 @@ export function validCuit(raw: string) {
   const s = w.reduce((t, x, i) => t + x * Number(c[i]), 0); let v = 11 - (s % 11); if (v === 11) v = 0; if (v === 10) return false; return v === Number(c[10]);
 }
 /** El preventista trabaja solo con su cartera; el resto (mostrador, depósito, gerencia) ve todos los clientes. */
+import { onMyRoute } from '../common/portfolio';
 export const ownPortfolio = (a: Actor) => can(a, 'visitas.registrar') && !can(a, 'ventas.ver');
 export const fmtCuit = (raw: string) => { const c = raw.replace(/\D/g, ''); return `${c.slice(0, 2)}-${c.slice(2, 10)}-${c.slice(10)}`; };
 
@@ -63,7 +64,7 @@ export class AccountsService {
   }
   async customer(ex: Executor, a: Actor, id: string) {
     const [c] = await ex.select().from(customers).where(and(eq(customers.id, id), eq(customers.companyId, a.companyId))); if (!c) throw new NotFoundException('Cliente inexistente');
-    if (ownPortfolio(a) && c.salespersonId !== a.id && c.kind !== 'CONSUMIDOR_FINAL') throw new NotFoundException('Cliente inexistente'); return c;
+    if (ownPortfolio(a) && c.salespersonId !== a.id && c.kind !== 'CONSUMIDOR_FINAL' && !(await onMyRoute(ex as any, a, c.id))) throw new NotFoundException('Cliente inexistente'); return c;
   }
 }
 
