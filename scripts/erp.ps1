@@ -62,6 +62,18 @@ try {
     }
   }
 
+  # 5b) Base en la nube (PostgreSQL): la primera vez crea la empresa y el administrador (las tablas se crean solas al iniciar)
+  if (-not $dbUrl.StartsWith('pglite://')) {
+    $marca = Join-Path $backend 'data\postgres-listo.txt'
+    if (-not (Test-Path $marca)) {
+      $primera = $true
+      $p = Start-Process -FilePath 'node' -ArgumentList 'dist\db\seed-cli.js' -WorkingDirectory $backend -WindowStyle Hidden -Wait -PassThru
+      if ($p.ExitCode -ne 0) { throw 'No se pudo preparar la base en la nube. Revisa DATABASE_URL en backend\.env (usuario, clave y direccion).' }
+      New-Item -ItemType Directory -Force -Path (Split-Path $marca) | Out-Null
+      Set-Content -Path $marca -Value 'Base en la nube preparada.'
+    }
+  }
+
   # 6) Iniciar el servidor (oculto)
   $srv = Start-Process -FilePath 'node' -ArgumentList 'dist\main.js' -WorkingDirectory $backend -WindowStyle Hidden -PassThru
   $ok = $false

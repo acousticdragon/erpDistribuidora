@@ -3,7 +3,7 @@ WORKDIR /app
 COPY package.json ./
 COPY backend/package*.json backend/
 COPY web/package*.json web/
-RUN npm --prefix backend ci && npm --prefix web ci
+RUN npm --prefix backend ci && (npm --prefix web ci || npm --prefix web install)
 COPY . .
 RUN npm run build
 

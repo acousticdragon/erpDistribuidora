@@ -37,7 +37,10 @@ export async function createDb(url: string): Promise<Db> {
     return db as unknown as Db;
   }
   dbInfo.kind = 'postgres'; dbInfo.url = url;
-  const db = drizzlePg(new Pool({ connectionString: url }), { schema });
+  // Las bases en la nube (Supabase, Neon...) exigen conexion cifrada; las locales no.
+  const local = /@(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(url) || process.env.DATABASE_SSL === 'off';
+  const clean = url.replace(/([?&])sslmode=[^&]*&?/, '$1').replace(/[?&]$/, '');
+  const db = drizzlePg(new Pool({ connectionString: clean, ssl: local ? undefined : { rejectUnauthorized: false }, max: Number(process.env.DB_POOL ?? 10) }), { schema });
   if (process.env.MIGRATE !== 'off') await migratePg(db, { migrationsFolder: MIGRATIONS });
   return db;
 }

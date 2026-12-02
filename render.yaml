@@ -1,0 +1,24 @@
+# Blueprint de Render: crea el servicio web del ERP desde este repositorio (usa el Dockerfile).
+services:
+  - type: web
+    name: erp-distribuidora
+    runtime: docker
+    plan: free
+    region: virginia
+    healthCheckPath: /api/health
+    autoDeployTrigger: commit
+    envVars:
+      - key: DATABASE_URL
+        sync: false          # se pega a mano en Render (direccion de Supabase, Session pooler)
+      - key: JWT_SECRET
+        generateValue: true
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY
+        value: "1"
+      - key: LOCAL_RECOVERY
+        value: "off"
+      - key: COMPANY_NAME
+        value: Mi distribuidora
+      - key: BACKUP_DIR
+        value: /tmp/backups
