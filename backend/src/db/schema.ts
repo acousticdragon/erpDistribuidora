@@ -173,7 +173,8 @@ export const visits = pgTable('visits', {
 // ---------------------------------------------------------------- Logística
 export const deliveryRoutes = pgTable('delivery_routes', { id: id(), companyId: uuid('company_id').notNull().references(() => companies.id), code: text('code').notNull(), name: text('name').notNull(), startTime: text('start_time').notNull().default('07:00'), active: boolean('active').notNull().default(true),
   kind: text('kind').notNull().default('REPARTO'), // REPARTO | PREVENTA
-  weekday: integer('weekday'), // 1 = lunes ... 7 = domingo; null = sin día fijo
+  weekday: integer('weekday'),
+  weekdays: integer('weekdays').array(), // 1 = lunes ... 7 = domingo; null = sin día fijo
   defaultUserId: uuid('default_user_id').references(() => users.id), // chofer/preventista habitual de esta ruta
 }, (t) => [uniqueIndex('routes_company_code').on(t.companyId, t.code)]);
 export const deliveryRuns = pgTable('delivery_runs', {

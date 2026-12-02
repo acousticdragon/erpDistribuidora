@@ -43,6 +43,13 @@
       "when": 1796079213820,
       "tag": "0005_sharp_dark_phoenix",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796213242594,
+      "tag": "0006_small_leader",
+      "breakpoints": true
     }
   ]
 }
