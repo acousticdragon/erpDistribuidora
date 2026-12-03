@@ -91,7 +91,7 @@ class PriceItemsDto { @IsArray() @ArrayMaxSize(2000) @ValidateNested({ each: tru
 class AccountsController {
   constructor(@Inject(DB) private readonly db: Db, private readonly acc: AccountsService, private readonly audit: AuditService, private readonly cash: CashService) {}
   private user(a: Actor) { return { companyId: a.companyId, userId: a.id }; }
-  private async nextCode(a: Actor) { const [r] = await this.db.select({ n: sql<number>`coalesce(max(nullif(regexp_replace(${customers.code}, '\\D', '', 'g'), '')::int), 0)::int` }).from(customers).where(and(eq(customers.companyId, a.companyId), sql`${customers.code} ~ '^C[0-9]+$'`)); return `C${String(r.n + 1).padStart(4, '0')}`; }
+  private async nextCode(a: Actor, skip = 0) { const [r] = await this.db.select({ n: sql<number>`coalesce(max(nullif(regexp_replace(${customers.code}, '\\D', '', 'g'), '')::int), 0)::int` }).from(customers).where(and(eq(customers.companyId, a.companyId), sql`${customers.code} ~ '^C[0-9]+$'`)); return `C${String(r.n + 1 + skip).padStart(4, '0')}`; }
 
   // ----- Clientes
   @Get('customers') @Requires('clientes.ver')
@@ -116,7 +116,12 @@ class AccountsController {
     const kind = b.kind ?? (cuit ? 'NORMAL' : 'PROVISORIO'); if (kind === 'NORMAL' && !cuit) throw new BadRequestException('Un cliente definitivo necesita CUIT; si no lo tenés, cargalo como provisorio');
     if (b.creditLimit !== undefined && !can(a, 'clientes.credito')) throw new BadRequestException('No tenés permiso para fijar límites de crédito');
     const salespersonId = b.salespersonId ?? (ownPortfolio(a) ? a.id : undefined);
-    const [r] = await this.db.insert(customers).values({ ...b, kind, cuit, salespersonId, companyId: a.companyId, code: await this.nextCode(a), creditLimit: b.creditLimit ? money(b.creditLimit) : undefined } as any).returning();
+    // El código lo asigna siempre el sistema (nadie lo elige). Si dos altas simultáneas (p. ej. dos celulares que sincronizan a la vez) toman el mismo número, se prueba con el siguiente hasta que no choque.
+    let r: any;
+    for (let i = 0; ; i++) {
+      try { [r] = await this.db.insert(customers).values({ ...b, kind, cuit, salespersonId, companyId: a.companyId, code: await this.nextCode(a, i), creditLimit: b.creditLimit ? money(b.creditLimit) : undefined } as any).returning(); break; }
+      catch (e: any) { const c = e?.code ?? e?.cause?.code; if (c !== '23505' || i >= 8 || !/customers_company_code/.test(String(e?.constraint ?? e?.constraint_name ?? e?.cause?.constraint ?? e?.message ?? e?.cause?.message ?? ''))) throw e; }
+    }
     await this.audit.log(this.db, a, { action: 'CLIENTE_CREAR', entity: 'customer', entityId: r.id, after: { tradeName: r.tradeName, kind } }); return r;
   }
   @Patch('customers/:id') @Requires('clientes.gestionar')

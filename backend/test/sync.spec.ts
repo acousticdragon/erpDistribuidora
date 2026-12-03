@@ -24,4 +24,8 @@ describe('Sincronización entre dispositivos', () => {
     if (cu.status !== 201) throw new Error(JSON.stringify(cu.body)); const t2 = await c.login('otro', 'clave-larga-123'); const x = await request(c.http).post('/api/customers').set('Authorization', `Bearer ${t2}`).set('Idempotency-Key', 'clave-prueba-0001').send({ tradeName: 'De otro usuario' });
     expect(x.status).toBe(201); expect(x.headers['idempotent-replay']).toBeUndefined();
   });
+  it('el código del cliente lo pone siempre el sistema, aunque lleguen varias altas a la vez o se mande uno a mano', async () => {
+    const rs = await Promise.all(['A', 'B', 'C', 'D', 'E'].map((n, i) => post('/customers', { tradeName: 'Simultáneo ' + n, code: 'C0001' }, 'clave-simul-000' + i)));
+    rs.forEach((r) => expect(r.status).toBe(201)); const codes = rs.map((r) => r.body.code); expect(new Set(codes).size).toBe(5); codes.forEach((c) => expect(c).toMatch(/^C\d{4}$/));
+  });
 });

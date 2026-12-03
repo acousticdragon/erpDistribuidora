@@ -1,17 +1,20 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { get, patch, post, qs } from '../api';
 import { useSession } from '../session';
-import { Badge, Btn, Card, Field, Loading, Modal, Page, Table, Tabs, useAction, useAsync } from '../ui';
+import { Badge, Btn, Card, Field, Loading, Modal, Page, Table, Tabs, useAction, useAsync, useToast } from '../ui';
+import { onOutboxChange, outboxList } from '../offline';
 import { dateTime, money } from '../format';
 export default function Customers() {
-  const { can } = useSession(); const [q, setQ] = useState(''); const [form, setForm] = useState<any>(null); const [sel, setSel] = useState<any>(null); const { run, busy } = useAction(); const list = useAsync(() => get(`/customers${qs({ q })}`), [q]);
+  const { can } = useSession(); const [q, setQ] = useState(''); const [form, setForm] = useState<any>(null); const [sel, setSel] = useState<any>(null); const { run, busy } = useAction(); const list = useAsync(() => get(`/customers${qs({ q })}`), [q]); const toast = useToast();
+  // Clientes creados sin conexión que todavía no se enviaron: se muestran arriba, sin código (lo asigna el sistema al sincronizar).
+  const [wait, setWait] = useState<any[]>([]); useEffect(() => { const u = async () => setWait((await outboxList()).filter((i) => i.kind === 'HTTP' && i.payload.method === 'POST' && i.payload.path === '/customers')); u(); return onOutboxChange(u); }, []);
   return <Page title="Clientes" actions={can('clientes.gestionar') || can('visitas.registrar') ? <Btn onClick={() => setForm({})}>Nuevo cliente</Btn> : undefined}>
     <Card><Field label="Buscar"><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Nombre, código o CUIT" /></Field><Loading error={list.error} loading={list.loading} />
-      <Table rows={list.data ?? []} onRow={setSel} cols={[{ h: 'Código', r: (c: any) => c.code }, { h: 'Cliente', r: (c: any) => <>{c.tradeName} {c.kind === 'PROVISORIO' && <Badge tone="amber">Provisorio</Badge>}</> }, { h: 'CUIT', r: (c: any) => c.cuit ?? '—' }, { h: 'Teléfono', r: (c: any) => c.phone ?? '—' }, { h: 'Saldo', right: true, r: (c: any) => c.balance !== undefined ? money(c.balance) : '' }]} /></Card>
+      <Table rows={[...wait.map((w) => ({ _w: true, code: 'Pendiente', tradeName: w.payload.body.tradeName, kind: w.payload.body.cuit ? 'NORMAL' : 'PROVISORIO', cuit: w.payload.body.cuit, phone: w.payload.body.phone })), ...(list.data ?? [])]} onRow={(c: any) => !c._w && setSel(c)} cols={[{ h: 'Código', r: (c: any) => c._w ? <Badge tone="amber">Sin enviar</Badge> : c.code }, { h: 'Cliente', r: (c: any) => <>{c.tradeName} {c.kind === 'PROVISORIO' && <Badge tone="amber">Provisorio</Badge>}</> }, { h: 'CUIT', r: (c: any) => c.cuit ?? '—' }, { h: 'Teléfono', r: (c: any) => c.phone ?? '—' }, { h: 'Saldo', right: true, r: (c: any) => c.balance !== undefined ? money(c.balance) : '' }]} /></Card>
     {form && <Modal title="Nuevo cliente" onClose={() => setForm(null)}><Field label="Nombre comercial"><input value={form.tradeName ?? ''} onChange={(e) => setForm({ ...form, tradeName: e.target.value })} /></Field>
       <Field label="CUIT" hint="Vacío = cliente provisorio (se completa después)"><input value={form.cuit ?? ''} onChange={(e) => setForm({ ...form, cuit: e.target.value })} /></Field><Field label="Teléfono"><input value={form.phone ?? ''} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></Field><Field label="Dirección"><input value={form.address ?? ''} onChange={(e) => setForm({ ...form, address: e.target.value })} /></Field>
       {can('clientes.credito') && <Field label="Límite de crédito"><input inputMode="decimal" value={form.creditLimit ?? ''} onChange={(e) => setForm({ ...form, creditLimit: e.target.value })} /></Field>}
-      <Btn disabled={busy || !form.tradeName} onClick={() => run(async () => { const b = Object.fromEntries(Object.entries(form).filter(([, v]) => v !== '')); await post('/customers', b); setForm(null); list.reload(); }, 'Cliente creado')}>Guardar</Btn></Modal>}
+      <Btn disabled={busy || !form.tradeName} onClick={() => run(async () => { const b = Object.fromEntries(Object.entries(form).filter(([, v]) => v !== '')); const r = await post('/customers', b); setForm(null); list.reload(); if (r?.queued) toast('Guardado sin conexión: se crea y recibe su código automático al sincronizar'); else toast('Cliente creado'); })}>Guardar</Btn></Modal>}
     {sel && <CustomerDetail c={sel} onClose={() => setSel(null)} onChange={list.reload} />}</Page>;
 }
 function CustomerDetail({ c, onClose, onChange }: { c: any; onClose: () => void; onChange: () => void }) {
