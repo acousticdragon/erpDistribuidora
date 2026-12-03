@@ -27,6 +27,7 @@ class RunDto { @IsUUID() routeId!: string; @Matches(/^\d{4}-\d{2}-\d{2}$/) date!
 class AddStopDto { @IsUUID() saleId!: string }
 class StopLineDto { @IsUUID() lineId!: string; @IsNumberString() delivered!: string }
 export class StopUpdateDto { @IsUUID() stopId!: string; @IsIn(['ENTREGADA', 'PARCIAL', 'NO_ENTREGADA']) status!: string; @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => StopLineDto) lines?: StopLineDto[]; @IsOptional() @IsNumberString() collect?: string; @IsOptional() @IsIn(['EFECTIVO', 'TRANSFERENCIA', 'OTRO']) collectMethod?: string; @IsOptional() @IsString() @Length(0, 300) note?: string; @IsOptional() @IsString() clientRequestId?: string; @IsOptional() @IsNumberString() lat?: string; @IsOptional() @IsNumberString() lng?: string; @IsOptional() @IsNumberString() accuracy?: string }
+class OrderDto { @IsArray() @ArrayMaxSize(500) @IsUUID(undefined, { each: true }) stopIds!: string[] }
 class DecideDto { @IsBoolean() accept!: boolean }
 const sig = (ids: string[]) => createHash('sha1').update(ids.join('|')).digest('hex').slice(0, 20);
 const dias = (r: { weekdays?: number[] | null; weekday?: number | null }) => (r.weekdays?.length ? r.weekdays : r.weekday ? [r.weekday] : []);
@@ -175,6 +176,26 @@ export class LogisticsService {
     const [st] = await this.db.insert(runStops).values({ runId, customerId: s.customerId, saleId, seq: m.n + 1, note: 'Pedido pendiente sumado al reparto' }).returning();
     if (run.status === 'EN_CURSO') await this.db.update(sales).set({ status: 'DESPACHADA' }).where(and(eq(sales.id, saleId), inArray(sales.status, ['CONFIRMADA', 'PREPARADA'])));
     return st;
+  }
+  /** La persona que hace la jornada (o quien gestiona) elige el orden de las paradas que le faltan. Las ya hechas conservan su lugar. */
+  async setOrder(a: Actor, runId: string, ids: string[]) {
+    const run = await this.run(a, runId); this.assertDriverOrManager(a, run); if (run.status === 'CERRADA') throw new ConflictException('La jornada está cerrada');
+    const all = await this.db.select().from(runStops).where(eq(runStops.runId, runId)).orderBy(runStops.seq); const pend = all.filter((s) => s.status === 'PENDIENTE'); const pendIds = new Set(pend.map((s) => s.id));
+    const chosen = [...new Set(ids)].filter((i) => pendIds.has(i)); const rest = pend.map((s) => s.id).filter((i) => !chosen.includes(i));
+    await this.applyOrder(runId, [...chosen, ...rest]); await this.audit.log(this.db, a, { action: 'JORNADA_ORDEN', entity: 'delivery_run', entityId: runId, after: { stops: chosen.length } });
+    return { ok: true, order: [...chosen, ...rest] };
+  }
+  /** Orden "de costumbre": cómo se recorrió esta ruta en las últimas jornadas cerradas. Es solo una sugerencia; los que no tienen historia mantienen su lugar. */
+  async habitOrder(a: Actor, runId: string) {
+    const run = await this.run(a, runId); this.assertDriverOrManager(a, run);
+    const past = await this.db.select({ id: deliveryRuns.id }).from(deliveryRuns).where(and(eq(deliveryRuns.routeId, run.routeId), eq(deliveryRuns.status, 'CERRADA'))).orderBy(desc(deliveryRuns.date)).limit(5);
+    const cur = (await this.db.select().from(runStops).where(eq(runStops.runId, runId)).orderBy(runStops.seq)).filter((s) => s.status === 'PENDIENTE');
+    if (past.length < 2 || cur.length < 2) return { changed: false, order: cur.map((s) => s.id), basedOn: past.length };
+    const rank = new Map<string, number[]>();
+    for (const r of past) { const done = (await this.db.select().from(runStops).where(and(eq(runStops.runId, r.id), isNotNull(runStops.doneAt)))).sort((x, y) => +new Date(x.doneAt!) - +new Date(y.doneAt!)); done.forEach((s, i) => rank.set(s.customerId, [...(rank.get(s.customerId) ?? []), done.length > 1 ? i / (done.length - 1) : 0])); }
+    const avg = (c: string, fallback: number) => { const v = rank.get(c); return v?.length ? v.reduce((t, x) => t + x, 0) / v.length : fallback; };
+    const keyed = cur.map((s, i) => ({ id: s.id, k: avg(s.customerId, i / (cur.length - 1)), i })); keyed.sort((x, y) => x.k - y.k || x.i - y.i);
+    const order = keyed.map((x) => x.id); return { changed: order.some((id, i) => id !== cur[i].id), order, basedOn: past.length };
   }
   /** Calcula el orden óptimo de las paradas pendientes partiendo de la base (o de la última parada hecha). Paradas sin coordenadas van al final. */
   async solve(a: Actor, runId: string) {
@@ -362,6 +383,8 @@ class LogisticsController {
   @Get('runs/:id') @Requires('logistica.ver') async get(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string) { const r = await this.svc.run(a, id); if (!can(a, 'logistica.gestionar') && r.driverId !== a.id) throw new ForbiddenException('Ese reparto no está asignado a vos'); const [route] = await this.db.select().from(deliveryRoutes).where(eq(deliveryRoutes.id, r.routeId)); return { ...r, route: route.name, kind: route.kind, stops: await this.svc.stops(id), collected: (await this.svc.settlement(a, id)).expected }; }
   @Get('pending-deliveries') @Requires('logistica.ver') pendingDel(@CurrentActor() a: Actor) { return this.svc.pendingDeliveries(a); }
   @Post('runs/:id/stops') @Requires('logistica.ver') addStop(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() b: AddStopDto) { return this.svc.addStop(a, id, b.saleId); }
+  @Put('runs/:id/order') @Requires('logistica.ver') setOrder(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() b: OrderDto) { return this.svc.setOrder(a, id, b.stopIds); }
+  @Get('runs/:id/habit-order') @Requires('logistica.ver') habit(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string) { return this.svc.habitOrder(a, id); }
   @Post('runs/:id/extra-stop') @HttpCode(200) @Requires('logistica.ver') extra(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() b: ExtraStopDto) { return this.svc.extraStop(a, id, b); }
   @Post('runs/:id/plan') @HttpCode(200) @Requires('logistica.gestionar') plan(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string) { return this.svc.plan(a, id); }
   @Get('runs/:id/solve') @Requires('logistica.gestionar') async solve(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string) { const r = await this.svc.solve(a, id); return { currentKm: r.currentKm, optimizedKm: r.optimizedKm, savedKm: r.savedKm, unlocated: r.unlocated, order: r.ordered.map((s) => s.id) }; }

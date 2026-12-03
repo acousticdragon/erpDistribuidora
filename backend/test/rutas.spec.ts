@@ -114,4 +114,15 @@ describe('Rutas de varios días y pedidos pendientes', () => {
     expect((ok(await chofer('GET', '/pending-deliveries')) as any[]).some((p) => p.id === sF.id)).toBe(false);
     expect((await cajero('POST', `/runs/${ry.id}/stops`, { saleId: sF.id })).status).toBe(403);
   });
+  it('el chofer elige el orden de las paradas pendientes; la sugerencia de costumbre no cambia nada sin historia', async () => {
+    const Z = addDays(hoy, 30); const H = ok(await admin('POST', '/customers', { tradeName: 'Kiosco H', lat: '-34.66', lng: '-58.46' }), 201); const I = ok(await admin('POST', '/customers', { tradeName: 'Kiosco I', lat: '-34.67', lng: '-58.47' }), 201);
+    const rt = ok(await admin('POST', '/delivery-routes', { code: 'OR', name: 'Orden libre', kind: 'REPARTO', weekdays: [wd(Z)], defaultUserId: driver.id }), 201); ok(await admin('POST', `/delivery-routes/${rt.id}/customers`, { customerIds: [H.id, I.id] }));
+    ok(await admin('POST', '/sales', venta(H, Z), 201)); ok(await admin('POST', '/sales', venta(I, Z), 201)); ok(await admin('POST', '/runs/generate', { date: Z }));
+    const r = (ok(await admin('GET', `/runs?date=${Z}`)) as any[]).find((x) => x.route === 'Orden libre'); const names = async () => (ok(await chofer('GET', `/runs/${r.id}`)).stops as any[]).map((x) => x.customer);
+    expect(await names()).toEqual(['Kiosco H', 'Kiosco I']);
+    const ids = (ok(await chofer('GET', `/runs/${r.id}`)).stops as any[]).map((x) => x.id).reverse(); ok(await chofer('PUT', `/runs/${r.id}/order`, { stopIds: ids }));
+    expect(await names()).toEqual(['Kiosco I', 'Kiosco H']);
+    expect(ok(await chofer('GET', `/runs/${r.id}/habit-order`)).changed).toBe(false);
+    expect((await prev('PUT', `/runs/${r.id}/order`, { stopIds: ids })).status).toBe(403); // otro usuario no puede reordenar
+  });
 });
