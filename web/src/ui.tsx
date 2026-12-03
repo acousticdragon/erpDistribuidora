@@ -1,10 +1,12 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { ApiError } from './api';
 
+import { onSync } from './syncbus';
 export function useAsync<T>(fn: () => Promise<T>, deps: any[] = []) {
   const [data, setData] = useState<T | null>(null); const [error, setError] = useState<string | null>(null); const [loading, setLoading] = useState(true); const seq = useRef(0);
-  const run = useCallback(async () => { const my = ++seq.current; setLoading(true); try { const d = await fn(); if (my === seq.current) { setData(d); setError(null); } } catch (e: any) { if (my === seq.current) setError(e?.message ?? 'Error'); } finally { if (my === seq.current) setLoading(false); } }, deps); // eslint-disable-line
+  const run = useCallback(async (silent?: unknown) => { const quiet = silent === true; const my = ++seq.current; if (!quiet) setLoading(true); try { const d = await fn(); if (my === seq.current) { setData(d); setError(null); } } catch (e: any) { if (my === seq.current && !quiet) setError(e?.message ?? 'Error'); } finally { if (my === seq.current && !quiet) setLoading(false); } }, deps); // eslint-disable-line
   useEffect(() => { run(); }, [run]);
+  useEffect(() => onSync(() => { void run(true); }), [run]); // cuando otro dispositivo cambia algo, se vuelve a leer sin parpadeos
   return { data, error, loading, reload: run, setData };
 }
 const ToastCtx = createContext<(m: string, kind?: 'ok' | 'err') => void>(() => {});

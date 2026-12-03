@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
-import { get, getToken, post, setToken, setUnauthorizedHandler } from './api';
-import { flush, onOutboxChange, outboxList } from './offline';
-import { Me, SessionCtx } from './session';
-import { Btn, Field, Modal, ToastProvider, useAction } from './ui';
 import { PasswordInput } from './PasswordInput';
 import { LocalRecovery } from './LocalRecovery';
+import { useEffect, useState } from 'react';
+import { get, getToken, post, setToken, setUnauthorizedHandler } from './api';
+import { clearCache, ensureCacheOwner, flush, onOutboxChange, outboxList, setOutboxUser } from './offline';
+import { bumpSync } from './syncbus';
+import { Me, SessionCtx } from './session';
+import { Btn, Field, Modal, ToastProvider, useAction, useToast } from './ui';
 import Dashboard from './pages/Dashboard';
 import Sell from './pages/Sell';
 import Preventa from './pages/Preventa';
@@ -56,7 +57,7 @@ const useHash = () => { const [h, setH] = useState(() => location.hash.slice(2) 
 function Login({ onLogin }: { onLogin: (m: Me) => void }) {
   const [u, setU] = useState(''); const [p, setP] = useState(''); const { run, busy } = useAction(); const [rec, setRec] = useState<any>(null); const [local, setLocal] = useState(false); const [isLocal, setIsLocal] = useState(false);
   useEffect(() => { get('/auth/local/status').then((r: any) => setIsLocal(!!r?.available)).catch(() => {}); }, []);
-  const submit = async (e: React.FormEvent) => { e.preventDefault(); const r = await run(() => post('/auth/login', { username: u, password: p })); if (r) { setToken(r.token); onLogin(await get('/auth/me')); } };
+  const submit = async (e: React.FormEvent) => { e.preventDefault(); const r = await run(() => post('/auth/login', { username: u, password: p })); if (r) { setToken(r.token); const m = await get('/auth/me'); setOutboxUser(m.id); await ensureCacheOwner(m.id); onLogin(m); } };
   return <div className="login"><form className="card login-card" onSubmit={submit}><h1>ERP Distribuidora</h1><p className="muted">Ingresá con tu usuario</p>
     <Field label="Usuario"><input value={u} onChange={(e) => setU(e.target.value)} autoFocus autoCapitalize="none" autoComplete="username" /></Field>
     <Field label="Contraseña"><PasswordInput value={p} onChange={(e) => setP(e.target.value)} autoComplete="current-password" /></Field><Btn disabled={busy || !u || !p}>{busy ? 'Ingresando…' : 'Ingresar'}</Btn><p className="muted" style={{ marginTop: 10 }}><a href="#" onClick={(e) => { e.preventDefault(); if (isLocal) setLocal(true); else setRec({ username: u, step: 1 }); }}>{isLocal ? 'Restablecer contraseña o usuario' : 'Olvidé mi contraseña'}</a></p></form>
@@ -67,14 +68,23 @@ function Login({ onLogin }: { onLogin: (m: Me) => void }) {
 
 function Shell({ me, logout }: { me: Me; logout: () => void }) {
   const h = useHash(); const can = (...p: string[]) => p.every((x) => me.permissions.includes(x)); const [open, setOpen] = useState(false);
-  const allowed = ROUTES.filter((r) => r.perm.some((p) => me.permissions.includes(p))); const cur = allowed.find((r) => r.path === h.split('/')[0]) ?? allowed[0]; const [pending, setPending] = useState(0); const [online, setOnline] = useState(navigator.onLine);
+  const allowed = ROUTES.filter((r) => r.perm.some((p) => me.permissions.includes(p))); const cur = allowed.find((r) => r.path === h.split('/')[0]) ?? allowed[0]; const [pending, setPending] = useState(0); const [online, setOnline] = useState(navigator.onLine); const [syncAt, setSyncAt] = useState<Date | null>(null); const toast = useToast();
   useEffect(() => { const upd = async () => setPending((await outboxList()).length); upd(); return onOutboxChange(upd); }, []);
   useEffect(() => { const on = () => { setOnline(true); flush().catch(() => {}); }; const off = () => setOnline(false); window.addEventListener('online', on); window.addEventListener('offline', off); const t = setInterval(() => navigator.onLine && flush().catch(() => {}), 30000); flush().catch(() => {}); return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); clearInterval(t); }; }, []);
+  // Sincronización entre dispositivos: se consulta un contador muy liviano; si cambió (alguien hizo algo en otro equipo) se vuelven a leer las pantallas abiertas.
+  useEffect(() => {
+    let last: number | null = null, busy = false;
+    const poll = async () => { if (busy || document.hidden || !navigator.onLine) return; busy = true; try { const r = await get('/sync/rev'); if (last !== null && r.rev !== last) bumpSync(); last = r.rev; setSyncAt(new Date()); } catch { /* sin red: se reintenta */ } finally { busy = false; } };
+    const t = setInterval(poll, 45000), vis = () => { if (!document.hidden) { flush().catch(() => {}); poll(); } };
+    document.addEventListener('visibilitychange', vis); window.addEventListener('online', poll); poll();
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', vis); window.removeEventListener('online', poll); };
+  }, []);
+  useEffect(() => { const q = () => toast('Sin conexión: quedó guardado en este equipo y se envía solo cuando vuelva la red'); window.addEventListener('erp:queued', q); return () => window.removeEventListener('erp:queued', q); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   if (!cur) return <div className="pad">Tu usuario no tiene pantallas habilitadas. Pedile acceso al administrador. <Btn kind="ghost" onClick={logout}>Salir</Btn></div>;
   const groups = [...new Set(allowed.map((r) => r.group))]; const Page = h.startsWith('pendientes') ? Outbox : cur.el;
   return <SessionCtx.Provider value={{ me, can, logout }}><div className="shell">
     <header className="top"><button className="menu" onClick={() => setOpen(!open)} aria-label="Menú">☰</button><b className="brand">ERP</b>
-      <span className={`pill ${online ? 'on' : 'off'}`}>{online ? 'En línea' : 'Sin conexión'}</span>
+      <span className={`pill ${online ? 'on' : 'off'}`} title={syncAt ? `Sincronizado a las ${syncAt.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}` : 'Sincronizando…'}>{online ? 'En línea' : 'Sin conexión'}</span>
       {pending > 0 && <a className="pill warn" href="#/pendientes">{pending} pendiente{pending > 1 ? 's' : ''} de enviar</a>}<span className="grow" /><span className="who">{me.fullName}</span><Btn kind="ghost" onClick={logout}>Salir</Btn></header>
     <nav className={`side ${open ? 'open' : ''}`} onClick={() => setOpen(false)}>{groups.map((g) => <div key={g}><small>{g}</small>{allowed.filter((r) => r.group === g).map((r) => <a key={r.path} href={`#/${r.path}`} className={r.path === cur.path && !h.startsWith('pendientes') ? 'on' : ''}>{r.label}</a>)}</div>)}</nav>
     <main><Page /></main></div></SessionCtx.Provider>;
@@ -82,8 +92,8 @@ function Shell({ me, logout }: { me: Me; logout: () => void }) {
 
 export default function App() {
   const [me, setMe] = useState<Me | null>(null); const [ready, setReady] = useState(false);
-  const logout = () => { setToken(null); setMe(null); };
-  useEffect(() => { setUnauthorizedHandler(logout); if (!getToken()) { setReady(true); return; } get('/auth/me').then(setMe).catch(() => {}).finally(() => setReady(true)); }, []);
+  const logout = () => { setToken(null); setMe(null); setOutboxUser(null); void clearCache(); };
+  useEffect(() => { setUnauthorizedHandler(logout); if (!getToken()) { setReady(true); return; } get('/auth/me').then(async (m) => { setOutboxUser(m.id); await ensureCacheOwner(m.id); setMe(m); }).catch(() => {}).finally(() => setReady(true)); }, []);
   if (!ready) return <div className="pad muted">Cargando…</div>;
   return <ToastProvider>{me ? <Shell me={me} logout={logout} /> : <Login onLogin={setMe} />}</ToastProvider>;
 }

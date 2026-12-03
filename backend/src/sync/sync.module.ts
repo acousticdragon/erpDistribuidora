@@ -1,9 +1,11 @@
 import { Body, Controller, Get, HttpCode, Inject, Module, Post, Query } from '@nestjs/common';
+import { APP_INTERCEPTOR } from '@nestjs/core';
+import { MutationInterceptor } from './mutations';
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsIn, IsObject, IsOptional, IsString, Length, ValidateNested } from 'class-validator';
 import { and, desc, eq, gte, inArray, or } from 'drizzle-orm';
 import { DB, Db } from '../db/db';
-import { branches, companies, customers, pointsOfSale, visits } from '../db/schema';
+import { branches, companies, companyRevisions, customers, pointsOfSale, visits } from '../db/schema';
 import { branchScope, NIL } from '../common/scope';
 import { Actor, CurrentActor, Requires, can } from '../common/context';
 import { onMyRoute, routeCustomerIds } from '../common/portfolio';
@@ -56,6 +58,8 @@ class SyncController {
     return { results, okCount: results.filter((x) => x.ok).length, failed: results.filter((x) => !x.ok).length };
   }
   /** Catálogo para trabajar sin conexión: productos activos con precio efectivo para la cartera + clientes. */
+  /** Contador de cambios de la empresa: los dispositivos lo consultan (es muy liviano) para saber si tienen que volver a leer. */
+  @Get('sync/rev') async rev(@CurrentActor() a: Actor) { const [r] = await this.db.select().from(companyRevisions).where(eq(companyRevisions.companyId, a.companyId)); return { rev: r?.rev ?? 0, at: r?.updatedAt ?? null }; }
   @Get('sync/bootstrap') @Requires('ventas.crear')
   async bootstrap(@CurrentActor() a: Actor) {
     const prods = await this.db.select({ id: products.id, code: products.code, name: products.name, barcode: products.barcode, price: products.price, vatRate: products.vatRate, soldByWeight: products.soldByWeight, scalePlu: products.scalePlu }).from(products).where(and(eq(products.companyId, a.companyId), eq(products.active, true)));
@@ -68,4 +72,4 @@ class SyncController {
     return { pointsOfSale: pos, generatedAt: new Date().toISOString(), validHours: company[0].offlinePriceHours, products: prods, customers: cs, priceListItems: items };
   }
 }
-@Module({ imports: [SalesModule, LogisticsModule, TrackingModule], controllers: [SyncController] }) export class SyncModule {}
+@Module({ imports: [SalesModule, LogisticsModule, TrackingModule], controllers: [SyncController], providers: [{ provide: APP_INTERCEPTOR, useClass: MutationInterceptor }] }) export class SyncModule {}

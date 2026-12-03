@@ -29,20 +29,22 @@ async function mustLocate(what) {
 }
 
 // ---------- bandeja de salida (sin señal) ----------
-const outbox = () => ls.get('m.out', []);
+// Lo guardado pertenece a quien lo hizo: si entra otra persona en este celular, no se envía con su nombre.
+const rawOut = () => ls.get('m.out', []);
+const outbox = () => rawOut().filter((i) => !i.u || (S.me && i.u === S.me.id));
 async function flush() {
   const items = outbox().filter((i) => !i.err); if (!items.length) return;
   let r; try { r = await api('POST', '/sync', { deviceId: ls.get('m.dev', null) || (ls.set('m.dev', 'm-' + uid().slice(0, 8)), ls.get('m.dev')), items: items.map((i) => ({ clientRequestId: i.id, kind: i.kind, payload: i.payload })) }); } catch { return; }
-  let out = outbox();
+  let out = rawOut();
   for (const x of r.results) { if (x.ok) out = out.filter((i) => i.id !== x.clientRequestId); else if (!(x.status >= 500)) out = out.map((i) => (i.id === x.clientRequestId ? { ...i, err: String(x.error) } : i)); }
   ls.set('m.out', out);
 }
 // Guarda y envía ya mismo. Si el servidor lo rechaza, avisa el motivo; si no hay señal, queda en la bandeja.
 async function send(kind, payload, label) {
-  const id = uid(); ls.set('m.out', [...outbox(), { id, kind, payload, label }]);
+  const id = uid(); ls.set('m.out', [...rawOut(), { id, kind, payload, label, u: S.me && S.me.id }]);
   await Promise.race([flush(), new Promise((r) => setTimeout(r, 8000))]);
   const it = outbox().find((i) => i.id === id);
-  if (it && it.err) { ls.set('m.out', outbox().filter((i) => i.id !== id)); throw { message: 'No se pudo guardar: ' + it.err }; }
+  if (it && it.err) { ls.set('m.out', rawOut().filter((i) => i.id !== id)); throw { message: 'No se pudo guardar: ' + it.err }; }
   return !it; // true = enviado, false = pendiente por falta de señal
 }
 
@@ -67,7 +69,7 @@ const priceFor = (c, p) => { const it = c && c.priceListId ? S.cat.priceListItem
 
 async function boot() {
   if (tok()) { try { S.me = await api('GET', '/auth/me'); } catch { /* login */ } }
-  if (S.me) { S.tab = roles()[0] || null; await refresh(); } render();
+  if (S.me) { if (ls.get('m.owner', null) !== S.me.id) { ls.set('m.cat', null); ls.set('m.run.PREVENTA', null); ls.set('m.run.REPARTO', null); ls.set('m.owner', S.me.id); } S.tab = roles()[0] || null; await refresh(); } render();
 }
 async function refresh() { if (S.loading) return; S.loading = true; render(); await Promise.all(roles().map(loadRun)); if (can('pedidos.tomar')) loadCatalog(); await flush(); S.loading = false; render(); }
 
@@ -131,7 +133,7 @@ async function act(a, d) {
     if (a === 'logout') { try { localStorage.removeItem('erp.token'); } catch { /* */ } S.me = null; return render(); }
     if (a === 'tab') { S.tab = d.k; return render(); }
     if (a === 'flush') { await flush(); return render(); }
-    if (a === 'drop') { ls.set('m.out', outbox().filter((i) => i.id !== d.id)); return render(); }
+    if (a === 'drop') { ls.set('m.out', rawOut().filter((i) => i.id !== d.id)); return render(); }
     if (a === 'map') return showMap(run);
     if (a === 'start') { const g = await mustLocate('Iniciar'); await api('POST', `/runs/${run.id}/start`, g || {}); await loadRun(kind); schedulePing(); return render(); }
     if (a === 'close') { const left = run.stops.filter((x) => x.status === 'PENDIENTE' || x.status === 'NO_ENTREGADA').map((x) => x.customer); if (!confirm(left.length ? `Quedan pendientes (no se visitaron / no se entregaron):\n\n${left.join('\n')}\n\n¿Cerrar igual?` : '¿Terminar y cerrar?')) return; const g = await locate(false, 5000); await api('POST', `/runs/${run.id}/close`, g || {}); toast('Cerrado'); await loadRun(kind); return render(); }
@@ -240,8 +242,15 @@ function schedulePing() { clearInterval(pingT); if (!S.share || !S.me) return; p
   if (document.hidden || !S.share) return; const run = ['PREVENTA', 'REPARTO'].map((k) => S.runs[k]).find((r) => r && r.status === 'EN_CURSO'); if (!run) return;
   const g = await locate(false, 8000); if (g) api('POST', '/tracking/ping', { ...g, runId: run.id }).catch(() => {});
 }, 120000); }
-window.addEventListener('online', () => { flush().then(render); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && S.me && !S.order && !S.sheet && !mapObj) { flush().then(render); } });
+// ---------- sincronización entre dispositivos: un contador muy liviano; si cambió (otro equipo hizo algo) se vuelve a leer la ruta ----------
+let lastRev = null;
+async function pollRev() {
+  if (!S.me || document.hidden || S.order || S.sheet || mapObj || S.loading) return;
+  try { const r = await api('GET', '/sync/rev'); const changed = lastRev !== null && r.rev !== lastRev; lastRev = r.rev; if (changed) { await flush(); await Promise.all(roles().map(loadRun)); if (!S.order && !S.sheet && !mapObj) render(); } } catch { /* sin señal */ }
+}
+setInterval(pollRev, 60000);
+window.addEventListener('online', () => { flush().then(() => { render(); pollRev(); }); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S.me && !S.order && !S.sheet && !mapObj) { flush().then(() => { render(); pollRev(); }); } });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/m/sw.js', { scope: '/m/' }).catch(() => {});
 boot().then(schedulePing);
 })();

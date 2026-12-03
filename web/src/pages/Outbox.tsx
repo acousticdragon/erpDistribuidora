@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { discardRejected, flush, onOutboxChange, outboxList, OutboxItem } from '../offline';
 import { Badge, Btn, Card, Page, Table, useAction } from '../ui';
 import { dateTime } from '../format';
-const KIND: Record<string, string> = { SALE: 'Venta', VISIT: 'Visita', STOP: 'Entrega', DECISION: 'Respuesta a sugerencia' };
+const KIND: Record<string, string> = { SALE: 'Venta', VISIT: 'Visita', STOP: 'Entrega', DECISION: 'Respuesta a sugerencia', HTTP: 'Cambio' };
 export default function Outbox() {
   const [items, setItems] = useState<OutboxItem[]>([]); const { run, busy } = useAction();
   useEffect(() => { const u = async () => setItems(await outboxList()); u(); return onOutboxChange(u); }, []);

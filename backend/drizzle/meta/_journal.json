@@ -50,6 +50,13 @@
       "when": 1796213242594,
       "tag": "0006_small_leader",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796297075222,
+      "tag": "0007_sync_meta",
+      "breakpoints": true
     }
   ]
 }

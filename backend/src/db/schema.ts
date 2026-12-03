@@ -375,3 +375,8 @@ export const messages = pgTable('messages', {
   attempts: integer('attempts').notNull().default(0), error: text('error'), customerId: uuid('customer_id'), supplierId: uuid('supplier_id'), userId: uuid('user_id'), refType: text('ref_type'), refId: text('ref_id'),
   createdById: uuid('created_by_id'), sentAt: timestamp('sent_at', { withTimezone: true }), createdAt: createdAt(),
 });
+
+/** Respuesta guardada de cada operación enviada con clave de idempotencia: si un dispositivo reintenta lo mismo, se devuelve lo ya hecho y no se duplica. */
+export const idempotencyKeys = pgTable('idempotency_keys', { userId: uuid('user_id').notNull(), key: text('key').notNull(), method: text('method').notNull(), path: text('path').notNull(), status: integer('status').notNull(), body: jsonb('body'), createdAt: createdAt() }, (t) => [uniqueIndex('idem_user_key').on(t.userId, t.key)]);
+/** Contador de cambios de la empresa: sube con cada modificación. Los dispositivos lo consultan para saber cuándo volver a leer los datos compartidos. */
+export const companyRevisions = pgTable('company_revisions', { companyId: uuid('company_id').primaryKey(), rev: integer('rev').notNull().default(0), updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`now()`) });
