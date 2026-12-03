@@ -1,0 +1,69 @@
+# Se ejecuta solo en GitHub cada vez que subis cambios (push) o abris un pull request.
+# Compila el sistema, corre las pruebas y arma el lanzador de Windows. Si algo falla, GitHub te marca la X roja.
+name: Compilar y probar
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:   # tambien se puede correr a mano desde la pestana Actions
+
+jobs:
+  sistema:
+    name: Compilar y probar el sistema
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            web/package-lock.json
+      - name: Instalar dependencias
+        run: |
+          npm --prefix backend ci
+          npm --prefix web ci
+      - name: Compilar (pantallas web + servidor)
+        run: npm run build
+      - name: Probar
+        run: npm test
+      - name: Guardar el sistema compilado
+        uses: actions/upload-artifact@v4
+        with:
+          name: erp-compilado
+          path: |
+            backend/dist
+            backend/drizzle
+            web/dist
+          retention-days: 14
+
+  docker:
+    name: Verificar la imagen de Render (Docker)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Construir la imagen
+        run: docker build -t erp-distribuidora .
+
+  lanzador:
+    name: Armar el lanzador de Windows (.exe)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.21'
+      - name: Compilar para Windows
+        working-directory: launcher
+        env:
+          GOOS: windows
+          GOARCH: amd64
+          CGO_ENABLED: '0'
+        run: go build -ldflags "-s -w -H=windowsgui" -o ../ERP-Lanzador.exe .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ERP-Lanzador
+          path: ERP-Lanzador.exe
+          retention-days: 30

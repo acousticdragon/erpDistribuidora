@@ -9,8 +9,8 @@ const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + 
 const tok = () => { try { return localStorage.getItem('erp.token'); } catch { return null; } };
 let toastT; const toast = (m, bad) => { tEl.textContent = m; tEl.style.display = 'block'; tEl.style.borderColor = bad ? 'var(--bad)' : 'var(--line)'; clearTimeout(toastT); toastT = setTimeout(() => { tEl.style.display = 'none'; }, bad ? 6000 : 2500); };
 
-async function api(method, path, body) {
-  let r; try { r = await fetch('/api' + path, { method, headers: { 'Content-Type': 'application/json', ...(tok() ? { Authorization: 'Bearer ' + tok() } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) }); } catch { throw { net: true, message: 'Sin conexión' }; }
+async function api(method, path, body, key) {
+  let r; try { r = await fetch('/api' + path, { method, headers: { 'Content-Type': 'application/json', 'X-App': 'movil', ...(key ? { 'Idempotency-Key': key } : {}), ...(tok() ? { Authorization: 'Bearer ' + tok() } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) }); } catch { throw { net: true, message: 'Sin conexión' }; }
   const t = await r.text(); let d = null; try { d = t ? JSON.parse(t) : null; } catch { /* no json */ }
   if (!r.ok) { if (r.status === 401 && path !== '/auth/login') { try { localStorage.removeItem('erp.token'); } catch { /* */ } S.me = null; render(); } const m = d && d.message; throw { status: r.status, message: Array.isArray(m) ? m.join('. ') : m || 'Error ' + r.status }; }
   return d;
@@ -33,11 +33,19 @@ async function mustLocate(what) {
 const rawOut = () => ls.get('m.out', []);
 const outbox = () => rawOut().filter((i) => !i.u || (S.me && i.u === S.me.id));
 async function flush() {
-  const items = outbox().filter((i) => !i.err); if (!items.length) return;
-  let r; try { r = await api('POST', '/sync', { deviceId: ls.get('m.dev', null) || (ls.set('m.dev', 'm-' + uid().slice(0, 8)), ls.get('m.dev')), items: items.map((i) => ({ clientRequestId: i.id, kind: i.kind, payload: i.payload })) }); } catch { return; }
-  let out = rawOut();
-  for (const x of r.results) { if (x.ok) out = out.filter((i) => i.id !== x.clientRequestId); else if (!(x.status >= 500)) out = out.map((i) => (i.id === x.clientRequestId ? { ...i, err: String(x.error) } : i)); }
-  ls.set('m.out', out);
+  const all = outbox().filter((i) => !i.err); if (!all.length) return;
+  const items = all.filter((i) => i.kind !== 'HTTP'), https = all.filter((i) => i.kind === 'HTTP');
+  if (items.length) {
+    let r; try { r = await api('POST', '/sync', { deviceId: ls.get('m.dev', null) || (ls.set('m.dev', 'm-' + uid().slice(0, 8)), ls.get('m.dev')), items: items.map((i) => ({ clientRequestId: i.id, kind: i.kind, payload: i.payload })) }); } catch { return; }
+    let out = rawOut();
+    for (const x of r.results) { if (x.ok) out = out.filter((i) => i.id !== x.clientRequestId); else if (!(x.status >= 500)) out = out.map((i) => (i.id === x.clientRequestId ? { ...i, err: String(x.error) } : i)); }
+    ls.set('m.out', out);
+  }
+  // Cambios sueltos (alta de cliente): se repiten con su clave, así que un reintento nunca duplica.
+  for (const it of https) {
+    try { await api(it.payload.method, it.payload.path, it.payload.body, it.id); ls.set('m.out', rawOut().filter((i) => i.id !== it.id)); }
+    catch (e) { if (e.net || e.status >= 500 || !e.status) break; ls.set('m.out', rawOut().map((i) => (i.id === it.id ? { ...i, err: String(e.message) } : i))); }
+  }
 }
 // Guarda y envía ya mismo. Si el servidor lo rechaza, avisa el motivo; si no hay señal, queda en la bandeja.
 async function send(kind, payload, label) {
@@ -51,6 +59,7 @@ async function send(kind, payload, label) {
 // ---------- estado ----------
 const S = { me: null, view: 'home', tab: null, runs: {}, cat: null, order: null, sheet: null, loading: false, share: ls.get('m.share', true), pend: [], offline: false, habit: null };
 const can = (p) => S.me && S.me.permissions.includes(p);
+const canNewCustomer = () => can('clientes.gestionar') && can('clientes.crear_movil');
 const roles = () => [...(can('pedidos.tomar') ? ['PREVENTA'] : []), ...(can('logistica.repartir') ? ['REPARTO'] : [])];
 
 async function loadRun(kind) {
@@ -78,9 +87,10 @@ function render() {
   if (!S.me) return login();
   if (S.sheet) return sheet();
   if (S.order) return orderView();
+  if (!can('app.movil')) { app.innerHTML = head('ERP móvil', '<button class="s z" data-a="logout">Salir</button>') + '<div class="c">Esta aplicación es solo para preventistas, repartidores y administradores. Tu usuario no la tiene habilitada.</div>'; bind(); return; }
   if (!roles().length) { app.innerHTML = head('ERP móvil') + '<div class="c">Tu usuario no tiene preventa ni reparto activados. Pedile al administrador que te los active.</div>'; bind(); return; }
   const kind = S.tab, run = S.runs[kind], pend = outbox().length;
-  let h = head(S.me.fullName || S.me.username, `<button class="s z" data-a="refresh">${S.loading ? '…' : '↻'}</button><button class="s z" data-a="logout">Salir</button>`);
+  let h = head(S.me.fullName || S.me.username, `${canNewCustomer() ? '<button class="s z" data-a="newc">+ Cliente</button>' : ''}<button class="s z" data-a="refresh">${S.loading ? '…' : '↻'}</button><button class="s z" data-a="logout">Salir</button>`);
   if (roles().length > 1) h += `<div class="tabs">${roles().map((k) => `<button class="${k === kind ? '' : 's'}" data-a="tab" data-k="${k}">${k === 'PREVENTA' ? 'Pedidos' : 'Reparto'}</button>`).join('')}</div>`;
   if (S.offline) h += '<div class="c warn">Sin conexión: se muestra lo último guardado.</div>';
   if (pend) h += `<div class="c warn r"><span class="g">${pend} movimiento(s) sin enviar${outbox().some((i) => i.err) ? ' (alguno con error)' : ''}</span><button class="z" data-a="flush">Enviar</button></div>`;
@@ -138,6 +148,7 @@ async function act(a, d) {
     if (a === 'start') { const g = await mustLocate('Iniciar'); await api('POST', `/runs/${run.id}/start`, g || {}); await loadRun(kind); schedulePing(); return render(); }
     if (a === 'close') { const left = run.stops.filter((x) => x.status === 'PENDIENTE' || x.status === 'NO_ENTREGADA').map((x) => x.customer); if (!confirm(left.length ? `Quedan pendientes (no se visitaron / no se entregaron):\n\n${left.join('\n')}\n\n¿Cerrar igual?` : '¿Terminar y cerrar?')) return; const g = await locate(false, 5000); await api('POST', `/runs/${run.id}/close`, g || {}); toast('Cerrado'); await loadRun(kind); return render(); }
     if (a === 'order') { const s = run.stops[+d.i]; if (!S.cat) await loadCatalog(); if (!S.cat) throw { message: 'No hay catálogo en este celular: conectate una vez para descargarlo' }; S.order = { stop: s, lines: [], q: '' }; return render(); }
+    if (a === 'newc') { S.sheet = { type: 'customer' }; return render(); }
     if (a === 'visit') { S.sheet = { type: 'visit', stop: run.stops[+d.i] }; return render(); }
     if (a === 'stop') { S.sheet = { type: 'stop', stop: run.stops[+d.i] }; return render(); }
     if (a === 'up' || a === 'down' || a === 'first') {
@@ -191,7 +202,21 @@ async function saveOrder() {
 }
 
 // ---------- hojas: visita sin pedido / resolver entrega ----------
+function customerSheet() {
+  app.innerHTML = head('Nuevo cliente', '<button class="s z" data-s="x">Volver</button>') + `<div class="c"><label>Nombre del negocio *</label><input id="cn" autocomplete="off"><label>Dirección</label><input id="ca"><label>Teléfono</label><input id="cp" inputmode="tel"><label>CUIT (si no lo tenés, queda como provisorio)</label><input id="cc" inputmode="numeric"><p class="m">Se toma tu ubicación actual como ubicación del negocio. El código lo asigna el sistema solo.</p><div style="height:8px"></div><button data-s="ok" style="width:100%">Guardar cliente</button></div>`;
+  app.querySelectorAll('[data-s]').forEach((el) => { el.onclick = async () => {
+    if (el.dataset.s === 'x') { S.sheet = null; return render(); }
+    const v = (id) => document.getElementById(id).value.trim(); const name = v('cn'); if (name.length < 2) return toast('Escribí el nombre del negocio', true);
+    el.disabled = true;
+    try {
+      const g = await mustLocate('Guardar el cliente'); const body = { tradeName: name, ...(v('ca') ? { address: v('ca') } : {}), ...(v('cp') ? { phone: v('cp') } : {}), ...(v('cc') ? { cuit: v('cc') } : {}), ...(g ? { lat: g.lat, lng: g.lng } : {}) };
+      const sent = await send('HTTP', { method: 'POST', path: '/customers', body }, `Cliente nuevo: ${name}`); S.sheet = null;
+      toast(sent ? 'Cliente creado ✔ (quedó en tu cartera)' : 'Guardado sin señal: se crea y recibe su código al sincronizar'); render(); if (sent) loadCatalog();
+    } catch (e) { toast(e.message || 'Error', true); el.disabled = false; }
+  }; });
+}
 function sheet() {
+  if (S.sheet.type === 'customer') return customerSheet();
   const sh = S.sheet, s = sh.stop;
   if (sh.type === 'visit') {
     app.innerHTML = head(s.customer, '<button class="s z" data-s="x">Volver</button>') + `<div class="c"><label>Resultado</label><select id="res"><option value="SIN_PEDIDO">No quiso pedir</option><option value="CERRADO">Estaba cerrado</option><option value="AUSENTE">No estaba</option></select><label>Nota (opcional)</label><input id="nt"><div style="height:12px"></div><button data-s="ok" style="width:100%">Guardar visita</button></div>`;

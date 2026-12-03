@@ -28,4 +28,11 @@ describe('Sincronización entre dispositivos', () => {
     const rs = await Promise.all(['A', 'B', 'C', 'D', 'E'].map((n, i) => post('/customers', { tradeName: 'Simultáneo ' + n, code: 'C0001' }, 'clave-simul-000' + i)));
     rs.forEach((r) => expect(r.status).toBe(201)); const codes = rs.map((r) => r.body.code); expect(new Set(codes).size).toBe(5); codes.forEach((c) => expect(c).toMatch(/^C\d{4}$/));
   });
+  it('desde el celular solo crean clientes el Administrador y el Preventista; el chofer no', async () => {
+    const roles = (await admin('GET', '/users/roles')).body as any[]; const br = (await admin('GET', '/org/branches')).body as any[]; const mk = async (u: string, role: string) => { const r = await admin('POST', '/users', { username: u, fullName: u, password: 'clave-larga-123', roleIds: [roles.find((x) => x.name === role).id], branchIds: [br[0].id] }); if (r.status !== 201) throw new Error(JSON.stringify(r.body)); return c.login(u, 'clave-larga-123'); };
+    const tp = await mk('prev1', 'Preventista'), tc = await mk('chof1', 'Chofer'); const mob = (t: string, n: string) => request(c.http).post('/api/customers').set('Authorization', `Bearer ${t}`).set('X-App', 'movil').send({ tradeName: n });
+    expect((await mob(tp, 'Desde celular')).status).toBe(201); expect((await mob(tc, 'Chofer no')).status).toBe(403); expect((await mob(token, 'Admin celular')).status).toBe(201);
+    const me = await request(c.http).get('/api/auth/me').set('Authorization', `Bearer ${tc}`); expect(me.body.permissions).toContain('app.movil'); expect(me.body.permissions).not.toContain('clientes.crear_movil');
+    const tcaj = await mk('caj1', 'Cajero'); const m2 = await request(c.http).get('/api/auth/me').set('Authorization', `Bearer ${tcaj}`); expect(m2.body.permissions).not.toContain('app.movil');
+  });
 });
