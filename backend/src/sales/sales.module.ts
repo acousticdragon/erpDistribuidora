@@ -7,7 +7,7 @@ import { branches, cashMovements, companies, customers, pointsOfSale, products, 
 import { AuditService } from '../audit/audit.service';
 import { Actor, CurrentActor, Requires, can } from '../common/context';
 import { assertBranch, branchScope, NIL } from '../common/scope';
-import { D, money, price4, qty3 } from '../common/money';
+import { D, money, price4, qty3, todayAR } from '../common/money';
 import { notify } from '../portal/notify';
 import { onMyRoute } from '../common/portfolio';
 import { AccountsModule, AccountsService, ownPortfolio, resolvePrices } from '../accounts/accounts.module';
@@ -39,6 +39,9 @@ export class SalesService {
   async create(a: Actor, b: CreateSaleDto, opts: { force?: boolean } = {}) {
     if (b.clientRequestId) { const [dup] = await this.db.select().from(sales).where(eq(sales.clientRequestId, b.clientRequestId)); if (dup) return { ...(await this.get(a, dup.id)), duplicate: true }; }
     const origin = b.origin ?? 'ONLINE'; const force = !!opts.force;
+    if (origin === 'PREVENTA') { if (!can(a, 'pedidos.tomar') && !can(a, 'ventas.mostrador')) throw new ForbiddenException('Tu usuario no puede levantar pedidos'); }
+    else if (origin !== 'PORTAL' && !can(a, 'ventas.mostrador')) throw new ForbiddenException('Tu usuario solo puede levantar pedidos, no vender en el mostrador');
+    if (origin === 'PREVENTA' && !b.deliveryDate) { const t = new Date(`${todayAR()}T12:00:00Z`); t.setUTCDate(t.getUTCDate() + 1); b = { ...b, deliveryDate: t.toISOString().slice(0, 10) }; } // el pedido sale a entregar al dia siguiente
     const [pos] = await this.db.select({ p: pointsOfSale, companyId: branches.companyId }).from(pointsOfSale).innerJoin(branches, eq(branches.id, pointsOfSale.branchId)).where(eq(pointsOfSale.id, b.pointOfSaleId));
     if (!pos || pos.companyId !== a.companyId) throw new NotFoundException('El punto de venta no existe'); if (!pos.p.active) throw new BadRequestException('El punto de venta está inactivo'); assertBranch(a, pos.p.branchId);
     const customer = await this.acc.customer(this.db, a, b.customerId); if (!customer.active) throw new BadRequestException('El cliente está inactivo');

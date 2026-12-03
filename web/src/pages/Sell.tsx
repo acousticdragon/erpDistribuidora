@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ApiError, NetworkError, get, newId, post } from '../api';
 import { useSession } from '../session';
 import { Catalog, loadCatalog, priceFor } from '../catalog';
-import { outboxAdd } from '../offline';
+import { discardRejected, flush, outboxAdd, outboxList } from '../offline';
 import { getPosition } from '../geo';
 import { Badge, Btn, Card, Field, Page, useAction, useToast } from '../ui';
 import { money, num } from '../format';
@@ -23,10 +23,18 @@ export function SaleScreen({ preventa, initialCustomerId, initialCustomerName, o
   const reprice = (cid: string) => { setCustomerId(cid); const c = cat?.customers.find((x) => x.id === cid); if (cat) setLines((ls) => ls.map((l) => ({ ...l, price: priceFor(cat, c, cat.products.find((p) => p.id === l.productId)) }))); };
   const submit = async () => {
     if (!cat || !customerId || !pos || !lines.length) return; const id = newId();
-    const geo = await getPosition(); const payload = { pointOfSaleId: pos, customerId, paymentTerm: term, origin: preventa ? 'PREVENTA' : undefined, deliveryDate: delivery || undefined, notes: notes || undefined, clientCreatedAt: new Date().toISOString(), lines: lines.map((l) => ({ productId: l.productId, quantity: l.qty, unitPrice: String(l.price) })) };
+    const geo = await Promise.race([getPosition(), new Promise<undefined>((r) => setTimeout(() => r(undefined), 4000))]); const payload = { pointOfSaleId: pos, customerId, paymentTerm: term, origin: preventa ? 'PREVENTA' : undefined, deliveryDate: delivery || undefined, notes: notes || undefined, clientCreatedAt: new Date().toISOString(), lines: lines.map((l) => ({ productId: l.productId, quantity: l.qty, unitPrice: String(l.price) })) };
     const label = `${customerName ?? 'Cliente'} · ${money(total)}`;
     const done = () => { setLines([]); setNotes(''); onSaved?.(customerId); };
-    if (preventa) { await outboxAdd({ id, kind: 'SALE', payload: { ...payload, geo }, label }); toast('Pedido guardado: se envía solo'); done(); return; }
+    if (preventa) {
+      try { await outboxAdd({ id, kind: 'SALE', payload: { ...payload, geo }, label }); }
+      catch { const s = await post('/sales', { ...payload, clientRequestId: id }); toast(`Pedido #${s.number} guardado`); done(); return; } // si el celular no deja guardar en la bandeja, se envía directo
+      // se intenta enviar ya mismo: si el servidor lo rechaza, se le muestra el motivo en vez de dejarlo escondido en la bandeja
+      await Promise.race([flush().catch(() => undefined), new Promise((r) => setTimeout(r, 8000))]);
+      const it = (await outboxList()).find((i) => i.id === id);
+      if (it?.rejected) { await discardRejected(id); throw new Error(`No se pudo guardar el pedido: ${it.error ?? 'el servidor lo rechazó'}`); }
+      toast(it ? 'Pedido guardado: se envía solo apenas haya señal' : 'Pedido enviado'); done(); return;
+    }
     try { const s = await post('/sales', { ...payload, clientRequestId: id }); toast(`Venta #${s.number} registrada · ${money(s.total)}`); done(); }
     catch (e) { if (e instanceof NetworkError) { await outboxAdd({ id, kind: 'SALE', payload: { ...payload, geo }, label }); toast('Sin conexión: la venta quedó guardada y se envía sola'); done(); } else throw e; }
   };

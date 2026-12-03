@@ -10,6 +10,7 @@ import { dirname } from 'path';
 import { Pool } from 'pg';
 import { join } from 'path';
 import * as schema from './schema';
+import { syncNewPermissions } from './sync-permissions';
 
 export const DB = Symbol('DB');
 /** Datos de la conexión activa (para respaldos): el cliente PGlite o la URL de PostgreSQL. */
@@ -33,7 +34,7 @@ export async function createDb(url: string): Promise<Db> {
     const client = new PGlite(rest === 'memory' || rest === '' ? undefined : rest);
     dbInfo.client = client; dbInfo.kind = rest === 'memory' || rest === '' ? 'memory' : 'pglite'; dbInfo.path = rest;
     const db = drizzlePglite(client, { schema });
-    await migratePglite(db, { migrationsFolder: MIGRATIONS });
+    await migratePglite(db, { migrationsFolder: MIGRATIONS }); await syncNewPermissions(db);
     return db as unknown as Db;
   }
   dbInfo.kind = 'postgres'; dbInfo.url = url;
@@ -41,7 +42,7 @@ export async function createDb(url: string): Promise<Db> {
   const local = /@(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(url) || process.env.DATABASE_SSL === 'off';
   const clean = url.replace(/([?&])sslmode=[^&]*&?/, '$1').replace(/[?&]$/, '');
   const db = drizzlePg(new Pool({ connectionString: clean, ssl: local ? undefined : { rejectUnauthorized: false }, max: Number(process.env.DB_POOL ?? 10) }), { schema });
-  if (process.env.MIGRATE !== 'off') await migratePg(db, { migrationsFolder: MIGRATIONS });
+  if (process.env.MIGRATE !== 'off') { await migratePg(db, { migrationsFolder: MIGRATIONS }); await syncNewPermissions(db); }
   return db;
 }
 export const dbProvider: Provider = { provide: DB, useFactory: () => createDb(process.env.DATABASE_URL ?? 'pglite://memory') };

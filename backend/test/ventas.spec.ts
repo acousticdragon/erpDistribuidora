@@ -66,7 +66,8 @@ describe('Ventas', () => {
     expect((await admin('POST', `/sales/${s.id}/cancel`, { reason: 'Otra vez' })).status).toBe(409);
   });
   it('el preventista solo vende a su cartera', async () => {
-    expect((await prev('POST', '/sales', { pointOfSaleId: pos.id, customerId: cli.id, paymentTerm: 'CUENTA_CORRIENTE', lines: [line(p1, '1')] })).status).toBe(404);
+    expect((await prev('POST', '/sales', { pointOfSaleId: pos.id, customerId: cli.id, paymentTerm: 'CUENTA_CORRIENTE', origin: 'PREVENTA', lines: [line(p1, '1')] })).status).toBe(404);
+    expect((await prev('POST', '/sales', { pointOfSaleId: pos.id, customerId: cli.id, paymentTerm: 'CONTADO', lines: [line(p1, '1')] })).status).toBe(403); // el preventista no vende en mostrador
   });
 });
 
@@ -105,7 +106,7 @@ describe('Sincronización y preventista', () => {
     const sales = ok(await prev('GET', '/sales')) as any[]; expect(sales).toHaveLength(1); expect(sales[0].total).toBe('3600.00'); expect(sales[0].origin).toBe('PREVENTA'); expect(sales[0].status).toBe('CONFIRMADA');
   });
   it('una venta offline se registra aunque falte stock (force)', async () => {
-    const r = ok(await prev('POST', '/sync', { items: [{ clientRequestId: 'off-sale-0003', kind: 'SALE', payload: { pointOfSaleId: pos.id, customerId: mine.id, paymentTerm: 'CUENTA_CORRIENTE', origin: 'OFFLINE', lines: [line(p1, '500', { unitPrice: '1000' })] } }] })); expect(r.okCount).toBe(1);
+    const r = ok(await prev('POST', '/sync', { items: [{ clientRequestId: 'off-sale-0003', kind: 'SALE', payload: { pointOfSaleId: pos.id, customerId: mine.id, paymentTerm: 'CUENTA_CORRIENTE', origin: 'PREVENTA', lines: [line(p1, '500', { unitPrice: '1000' })] } }] })); expect(r.okCount).toBe(1);
     expect(await stock(p1)).toBeLessThan(0);
     ok(await admin('POST', '/inventory/receipts', { warehouseId: w.id, productId: p1.id, quantity: '1000' }));
   });

@@ -19,7 +19,7 @@ beforeAll(async () => {
   A = ok(await prev('POST', '/customers', { tradeName: 'Kiosco A', lat: '-34.60', lng: '-58.40' })); B = ok(await prev('POST', '/customers', { tradeName: 'Kiosco B', lat: '-34.61', lng: '-58.41' })); C = ok(await prev('POST', '/customers', { tradeName: 'Kiosco C', lat: '-34.62', lng: '-58.42' })); D = ok(await prev('POST', '/customers', { tradeName: 'Nuevo D' }));
 });
 afterAll(async () => { await c.app.close(); });
-const venta = (cust: any, delivery?: string) => ({ pointOfSaleId: pos.id, customerId: cust.id, paymentTerm: 'CUENTA_CORRIENTE', deliveryDate: delivery, lines: [{ productId: p1.id, quantity: '2', unitPrice: '1000' }] });
+const venta = (cust: any, delivery?: string) => ({ pointOfSaleId: pos.id, customerId: cust.id, paymentTerm: 'CUENTA_CORRIENTE', origin: 'PREVENTA', deliveryDate: delivery, lines: [{ productId: p1.id, quantity: '2', unitPrice: '1000' }] });
 
 describe('Rutas fijas por día', () => {
   let rep: any, run: any;
@@ -89,5 +89,29 @@ describe('Rutas fijas por día', () => {
     const r = (ok(await admin('GET', '/delivery-routes')) as any[]).find((x) => x.code === 'PV-HOY'); ok(await admin('POST', `/delivery-routes/${r.id}/customers`, { customerIds: [E.id] }));
     expect(ok(await prev('GET', '/sync/bootstrap')).customers.some((x: any) => x.id === E.id)).toBe(true);
     const out = ok(await prev('POST', '/sync', { items: [{ clientRequestId: 'sync-sale-E001', kind: 'SALE', payload: { ...venta(E), origin: 'PREVENTA' } }] })); expect(out.results[0].ok).toBe(true);
+  });
+});
+
+describe('Rutas de varios días y pedidos pendientes', () => {
+  it('una ruta con dos días genera jornada en ambos; un pedido no entregado queda pendiente y vuelve en la próxima; uno de mañana es opcional', async () => {
+    const X = addDays(hoy, 14), Y = addDays(X, 3);
+    const F = ok(await admin('POST', '/customers', { tradeName: 'Kiosco F', lat: '-34.64', lng: '-58.44' }), 201); const G = ok(await admin('POST', '/customers', { tradeName: 'Kiosco G', lat: '-34.65', lng: '-58.45' }), 201);
+    const rt = ok(await admin('POST', '/delivery-routes', { code: 'MJ', name: 'Multi día', kind: 'REPARTO', weekdays: [wd(X), wd(Y)], defaultUserId: driver.id }), 201); expect(rt.weekdays).toEqual([wd(X), wd(Y)].sort());
+    ok(await admin('POST', `/delivery-routes/${rt.id}/customers`, { customerIds: [F.id, G.id] }));
+    const sF = ok(await admin('POST', '/sales', venta(F, X)), 201); const sG = ok(await admin('POST', '/sales', venta(G, addDays(X, 1))), 201); // G: pedido para mañana
+    ok(await admin('POST', '/runs/generate', { date: X }));
+    const rx = (ok(await admin('GET', `/runs?date=${X}`)) as any[]).find((r) => r.route === 'Multi día'); const full = ok(await admin('GET', `/runs/${rx.id}`));
+    const stF = full.stops.find((s: any) => s.customerId === F.id), stG = full.stops.find((s: any) => s.customerId === G.id); expect(stF.required).toBe(true); expect(stG.saleId).toBe(sG.id); expect(stG.required).toBe(false);
+    ok(await chofer('POST', `/runs/${rx.id}/start`, {}));
+    ok(await chofer('POST', '/runs/stops/update', { stopId: stF.id, status: 'NO_ENTREGADA', note: 'Cerrado', clientRequestId: 'cerrado-f-0001' }));
+    expect(ok(await admin('GET', `/sales/${sF.id}`)).status).toBe('CONFIRMADA');
+    expect((ok(await chofer('GET', '/pending-deliveries')) as any[]).find((p) => p.id === sF.id).retry).toBe(true);
+    ok(await chofer('POST', `/runs/${rx.id}/close`, {})); // G (para mañana) no bloquea el cierre
+    expect(ok(await admin('GET', `/runs/${rx.id}`)).stops.find((s: any) => s.customerId === G.id).status).toBe('OMITIDA');
+    ok(await admin('POST', '/runs/generate', { date: Y }));
+    const ry = (ok(await admin('GET', `/runs?date=${Y}`)) as any[]).find((r) => r.route === 'Multi día'); const fy = ok(await admin('GET', `/runs/${ry.id}`));
+    expect(fy.stops.filter((s: any) => s.saleId).map((s: any) => s.saleId).sort()).toEqual([sF.id, sG.id].sort()); // el no entregado vuelve y el de mañana ya es del día
+    expect((ok(await chofer('GET', '/pending-deliveries')) as any[]).some((p) => p.id === sF.id)).toBe(false);
+    expect((await cajero('POST', `/runs/${ry.id}/stops`, { saleId: sF.id })).status).toBe(403);
   });
 });

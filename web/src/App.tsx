@@ -30,8 +30,8 @@ import Outbox from './pages/Outbox';
 
 const ROUTES: { path: string; label: string; perm: string[]; el: () => JSX.Element; group: string }[] = [
   { path: 'inicio', label: 'Inicio', perm: ['ventas.ver_propias'], el: Dashboard, group: 'Operar' },
-  { path: 'vender', label: 'Vender (mostrador)', perm: ['ventas.crear'], el: Sell, group: 'Operar' },
-  { path: 'preventa', label: 'Preventa', perm: ['visitas.registrar'], el: Preventa, group: 'Operar' },
+  { path: 'vender', label: 'Vender (mostrador)', perm: ['ventas.mostrador'], el: Sell, group: 'Operar' },
+  { path: 'preventa', label: 'Preventa', perm: ['pedidos.tomar'], el: Preventa, group: 'Operar' },
   { path: 'reparto', label: 'Mi reparto', perm: ['logistica.repartir'], el: Reparto, group: 'Operar' },
   { path: 'caja', label: 'Caja', perm: ['cajas.operar'], el: CashPage, group: 'Operar' },
   { path: 'ventas', label: 'Ventas', perm: ['ventas.ver_propias'], el: Sales, group: 'Gestión' },

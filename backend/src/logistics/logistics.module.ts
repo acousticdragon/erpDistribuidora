@@ -15,8 +15,8 @@ import { SalesModule, SalesService } from '../sales/sales.module';
 import Decimal from 'decimal.js';
 import { Pt, etas, optimize, pathKm } from './vrp';
 
-class RouteDto { @IsString() @Length(1, 20) code!: string; @IsString() @Length(2, 80) name!: string; @IsOptional() @Matches(/^\d{2}:\d{2}$/) startTime?: string; @IsOptional() @IsIn(['REPARTO', 'PREVENTA']) kind?: string; @IsOptional() @IsInt() @Min(1) @Max(7) weekday?: number; @IsOptional() @IsUUID() defaultUserId?: string }
-class RouteEditDto { @IsOptional() @IsString() @Length(2, 80) name?: string; @IsOptional() @Matches(/^\d{2}:\d{2}$/) startTime?: string; @IsOptional() @IsBoolean() active?: boolean; @IsOptional() @IsIn(['REPARTO', 'PREVENTA']) kind?: string; @IsOptional() weekday?: number | null; @IsOptional() defaultUserId?: string | null }
+class RouteDto { @IsString() @Length(1, 20) code!: string; @IsString() @Length(2, 80) name!: string; @IsOptional() @Matches(/^\d{2}:\d{2}$/) startTime?: string; @IsOptional() @IsIn(['REPARTO', 'PREVENTA']) kind?: string; @IsOptional() @IsInt() @Min(1) @Max(7) weekday?: number; @IsOptional() @IsArray() @ArrayMaxSize(7) @IsInt({ each: true }) @Min(1, { each: true }) @Max(7, { each: true }) weekdays?: number[]; @IsOptional() @IsUUID() defaultUserId?: string }
+class RouteEditDto { @IsOptional() @IsString() @Length(2, 80) name?: string; @IsOptional() @Matches(/^\d{2}:\d{2}$/) startTime?: string; @IsOptional() @IsBoolean() active?: boolean; @IsOptional() @IsIn(['REPARTO', 'PREVENTA']) kind?: string; @IsOptional() weekday?: number | null; @IsOptional() weekdays?: number[] | null; @IsOptional() defaultUserId?: string | null }
 class CustomerIdsDto { @IsArray() @ArrayMaxSize(500) @IsUUID(undefined, { each: true }) customerIds!: string[] }
 class DayDto { @Matches(/^\d{4}-\d{2}-\d{2}$/) date!: string }
 class GeoDto { @IsOptional() @IsNumberString() lat?: string; @IsOptional() @IsNumberString() lng?: string; @IsOptional() @IsNumberString() accuracy?: string }
@@ -29,6 +29,9 @@ class StopLineDto { @IsUUID() lineId!: string; @IsNumberString() delivered!: str
 export class StopUpdateDto { @IsUUID() stopId!: string; @IsIn(['ENTREGADA', 'PARCIAL', 'NO_ENTREGADA']) status!: string; @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => StopLineDto) lines?: StopLineDto[]; @IsOptional() @IsNumberString() collect?: string; @IsOptional() @IsIn(['EFECTIVO', 'TRANSFERENCIA', 'OTRO']) collectMethod?: string; @IsOptional() @IsString() @Length(0, 300) note?: string; @IsOptional() @IsString() clientRequestId?: string; @IsOptional() @IsNumberString() lat?: string; @IsOptional() @IsNumberString() lng?: string; @IsOptional() @IsNumberString() accuracy?: string }
 class DecideDto { @IsBoolean() accept!: boolean }
 const sig = (ids: string[]) => createHash('sha1').update(ids.join('|')).digest('hex').slice(0, 20);
+const dias = (r: { weekdays?: number[] | null; weekday?: number | null }) => (r.weekdays?.length ? r.weekdays : r.weekday ? [r.weekday] : []);
+const cleanDays = (d: unknown): number[] => [...new Set((Array.isArray(d) ? d : []).map(Number).filter((x) => Number.isInteger(x) && x >= 1 && x <= 7))].sort((a, b) => a - b);
+const nextDay = (d: string) => { const t = new Date(`${d}T12:00:00Z`); t.setUTCDate(t.getUTCDate() + 1); return t.toISOString().slice(0, 10); };
 const pt = (c: { lat: string | null; lng: string | null }): Pt | null => (c.lat && c.lng ? { lat: Number(c.lat), lng: Number(c.lng) } : null);
 
 @Injectable()
@@ -40,14 +43,14 @@ export class LogisticsService {
   private assertDriverOrManager(a: Actor, run: { driverId: string | null }) { if (!can(a, 'logistica.gestionar') && run.driverId !== a.id) throw new ForbiddenException('Ese reparto no está asignado a vos'); }
 
   async stops(runId: string) {
-    const rows = await this.db.select({ s: runStops, customer: customers.tradeName, address: customers.address, lat: customers.lat, lng: customers.lng, phone: customers.phone, saleNumber: sales.number, saleTotal: sales.total, saleStatus: sales.status, paymentTerm: sales.paymentTerm })
+    const rows = await this.db.select({ s: runStops, customer: customers.tradeName, address: customers.address, lat: customers.lat, lng: customers.lng, phone: customers.phone, saleNumber: sales.number, saleTotal: sales.total, saleStatus: sales.status, paymentTerm: sales.paymentTerm, saleDeliveryDate: sales.deliveryDate })
       .from(runStops).innerJoin(customers, eq(customers.id, runStops.customerId)).leftJoin(sales, eq(sales.id, runStops.saleId)).where(eq(runStops.runId, runId)).orderBy(runStops.seq);
     const [run] = await this.db.select({ r: deliveryRuns, kind: deliveryRoutes.kind }).from(deliveryRuns).innerJoin(deliveryRoutes, eq(deliveryRoutes.id, deliveryRuns.routeId)).where(eq(deliveryRuns.id, runId));
     // Preventa: "con pedido" = el preventista cargó un pedido a ese cliente en el día de la jornada.
     let taken = new Map<string, { n: number; total: string }>();
     if (run?.kind === 'PREVENTA' && run.r.driverId && rows.length) taken = await this.ordersTaken(run.r.driverId, run.r.date, rows.map((x) => x.s.customerId));
     return rows.map((r) => { const t = taken.get(r.s.customerId); const hasOrder = run?.kind === 'PREVENTA' ? !!t : !!r.s.saleId;
-      return { ...r.s, customer: r.customer, address: r.address, lat: r.lat, lng: r.lng, phone: r.phone, saleNumber: r.saleNumber, saleTotal: r.saleTotal, saleStatus: r.saleStatus, paymentTerm: r.paymentTerm, hasOrder, orderCount: run?.kind === 'PREVENTA' ? (t?.n ?? 0) : r.s.saleId ? 1 : 0, orderTotal: run?.kind === 'PREVENTA' ? (t?.total ?? '0') : (r.saleTotal ?? '0') }; });
+      return { ...r.s, customer: r.customer, address: r.address, lat: r.lat, lng: r.lng, phone: r.phone, saleNumber: r.saleNumber, saleTotal: r.saleTotal, saleStatus: r.saleStatus, paymentTerm: r.paymentTerm, saleDeliveryDate: r.saleDeliveryDate, required: run?.kind === 'PREVENTA' ? true : !!r.s.saleId && !!r.saleDeliveryDate && r.saleDeliveryDate <= (run?.r.date ?? ''), hasOrder, orderCount: run?.kind === 'PREVENTA' ? (t?.n ?? 0) : r.s.saleId ? 1 : 0, orderTotal: run?.kind === 'PREVENTA' ? (t?.total ?? '0') : (r.saleTotal ?? '0') }; });
   }
   /** Pedidos que cargó un preventista a esos clientes en una fecha (hora argentina). */
   async ordersTaken(userId: string, date: string, customerIds: string[]) {
@@ -68,7 +71,10 @@ export class LogisticsService {
     const taken = await this.db.select({ id: runStops.saleId }).from(runStops).where(inArray(runStops.status, ['PENDIENTE', 'ENTREGADA', 'PARCIAL']));
     const takenIds = new Set(taken.map((t) => t.id).filter(Boolean) as string[]);
     const rows = await this.db.select({ id: sales.id, customerId: sales.customerId, d: sales.deliveryDate }).from(sales).where(and(inArray(sales.customerId, customerIds), inArray(sales.status, ['CONFIRMADA', 'PREPARADA', 'DESPACHADA']))).orderBy(sales.createdAt);
-    const m = new Map<string, string[]>(); for (const r of rows) { if (!r.d || r.d > date || takenIds.has(r.id)) continue; m.set(r.customerId, [...(m.get(r.customerId) ?? []), r.id]); } return m;
+    // los que el repartidor no pudo entregar hoy (o después) no se vuelven a enganchar solos en esa misma jornada: quedan pendientes para la próxima
+    const failed = ((await this.db.execute(sql`select distinct rs.sale_id from run_stops rs join delivery_runs dr on dr.id = rs.run_id where rs.status = 'NO_ENTREGADA' and rs.sale_id is not null and dr.date >= ${date}`)) as any).rows ?? [];
+    const failedIds = new Set((failed as any[]).map((f) => f.sale_id as string)); const horizon = nextDay(date); // un pedido para mañana también aparece, por si se lo quiere llevar antes
+    const m = new Map<string, string[]>(); for (const r of rows) { if (!r.d || r.d > horizon || takenIds.has(r.id) || failedIds.has(r.id)) continue; m.set(r.customerId, [...(m.get(r.customerId) ?? []), r.id]); } return m;
   }
   /** Arma la jornada de una ruta para una fecha a partir de sus clientes fijos (con o sin pedido). */
   private async buildRun(a: Actor, route: typeof deliveryRoutes.$inferSelect, date: string, driverId?: string | null) {
@@ -108,7 +114,7 @@ export class LogisticsService {
   /** Genera (o pone al día) las jornadas de todas las rutas que tocan ese día de la semana. Se puede llamar las veces que haga falta. */
   async ensureDay(a: Actor, date: string) {
     const wd = new Date(`${date}T12:00:00Z`).getUTCDay() || 7;
-    const routes = await this.db.select().from(deliveryRoutes).where(and(eq(deliveryRoutes.companyId, a.companyId), eq(deliveryRoutes.active, true), eq(deliveryRoutes.weekday, wd)));
+    const routes = (await this.db.select().from(deliveryRoutes).where(and(eq(deliveryRoutes.companyId, a.companyId), eq(deliveryRoutes.active, true)))).filter((r) => dias(r).includes(wd));
     let created = 0, refreshed = 0;
     for (const r of routes) {
       const [ex] = await this.db.select().from(deliveryRuns).where(and(eq(deliveryRuns.routeId, r.id), eq(deliveryRuns.date, date)));
@@ -150,13 +156,25 @@ export class LogisticsService {
     } else if (route.defaultUserId) taken = await this.ordersTaken(route.defaultUserId, date, mem.map((m) => m.id));
     return mem.map((m) => ({ ...m, hasOrder: route.kind === 'REPARTO' ? (pend.get(m.id)?.length ?? 0) > 0 : !!taken.get(m.id), orders: route.kind === 'REPARTO' ? (pend.get(m.id)?.length ?? 0) : (taken.get(m.id)?.n ?? 0) }));
   }
+  /** Pedidos confirmados que todavía no están en ninguna parada vigente (incluye los que no se pudieron entregar), para sumarlos a un reparto aunque no sean de la zona. */
+  async pendingDeliveries(a: Actor) {
+    const rows = ((await this.db.execute(sql`select s.id, s.number, s.total::text as total, s.delivery_date as "deliveryDate", s.status, c.id as "customerId", c.trade_name as customer, c.address,
+      exists (select 1 from run_stops x where x.sale_id = s.id and x.status = 'NO_ENTREGADA') as retry
+      from sales s join customers c on c.id = s.customer_id
+      where c.company_id = ${a.companyId}::uuid and s.status in ('CONFIRMADA','PREPARADA','DESPACHADA')
+      and not exists (select 1 from run_stops y where y.sale_id = s.id and y.status in ('PENDIENTE','ENTREGADA','PARCIAL'))
+      order by retry desc, s.delivery_date nulls last, s.created_at limit 200`)) as any).rows ?? [];
+    return rows;
+  }
   async addStop(a: Actor, runId: string, saleId: string) {
-    const run = await this.run(a, runId); if (run.status === 'CERRADA') throw new ConflictException('El reparto está cerrado');
+    const run = await this.run(a, runId); this.assertDriverOrManager(a, run); if (run.status === 'CERRADA') throw new ConflictException('El reparto está cerrado');
     const [s] = await this.db.select().from(sales).where(eq(sales.id, saleId)); if (!s) throw new NotFoundException('Venta inexistente');
     if (!['CONFIRMADA', 'PREPARADA', 'DESPACHADA'].includes(s.status)) throw new ConflictException('La venta no está pendiente de entrega');
     const [ex] = await this.db.select().from(runStops).where(and(eq(runStops.saleId, saleId), inArray(runStops.status, ['PENDIENTE', 'PARCIAL', 'ENTREGADA']))); if (ex) throw new ConflictException('La venta ya está en un reparto');
     const [m] = await this.db.select({ n: sql<number>`coalesce(max(${runStops.seq}),0)::int` }).from(runStops).where(eq(runStops.runId, runId));
-    const [st] = await this.db.insert(runStops).values({ runId, customerId: s.customerId, saleId, seq: m.n + 1 }).returning(); return st;
+    const [st] = await this.db.insert(runStops).values({ runId, customerId: s.customerId, saleId, seq: m.n + 1, note: 'Pedido pendiente sumado al reparto' }).returning();
+    if (run.status === 'EN_CURSO') await this.db.update(sales).set({ status: 'DESPACHADA' }).where(and(eq(sales.id, saleId), inArray(sales.status, ['CONFIRMADA', 'PREPARADA'])));
+    return st;
   }
   /** Calcula el orden óptimo de las paradas pendientes partiendo de la base (o de la última parada hecha). Paradas sin coordenadas van al final. */
   async solve(a: Actor, runId: string) {
@@ -236,6 +254,7 @@ export class LogisticsService {
     const [u] = await this.db.update(runStops).set({ status: b.status, doneAt: new Date(), arrivedAt: st.arrivedAt ?? new Date(), note: b.note, clientRequestId: b.clientRequestId }).where(eq(runStops.id, st.id)).returning();
     const geo: Geo = { lat: b.lat, lng: b.lng, accuracy: b.accuracy ? Number(b.accuracy) : null }; const rid = b.clientRequestId;
     await this.track.record(this.db, a, { runId: run.id, kind: b.status === 'ENTREGADA' ? 'ENTREGA' : b.status === 'PARCIAL' ? 'ENTREGA_PARCIAL' : 'NO_ENTREGA', customerId: st.customerId, saleId: st.saleId, stopId: st.id, note: b.note, ...geo as any, clientRequestId: rid ? `${rid}-ev` : null });
+    if (st.saleId && b.status === 'NO_ENTREGADA') await this.db.update(sales).set({ status: 'CONFIRMADA' }).where(and(eq(sales.id, st.saleId), eq(sales.status, 'DESPACHADA')));
     if (paymentId) await this.track.record(this.db, a, { runId: run.id, kind: 'COBRO', customerId: st.customerId, saleId: st.saleId, stopId: st.id, paymentId, amount: collect, method, ...geo as any, clientRequestId: rid ? `${rid}-evc` : null });
     return { ...u, paymentId };
   }
@@ -274,7 +293,10 @@ export class LogisticsService {
   }
   async closeRun(a: Actor, id: string, g: Geo) {
     const r = await this.run(a, id); if (!this.canWorkRun(a, r)) throw new ForbiddenException('Esa jornada no está asignada a vos'); if (r.status === 'CERRADA') throw new ConflictException('La jornada ya está cerrada');
-    const pend = (await this.stops(id)).filter((s) => s.status === 'PENDIENTE'); if (pend.length) throw new ConflictException(`Quedan ${pend.length} paradas sin resolver`);
+    const all = (await this.stops(id)).filter((s) => s.status === 'PENDIENTE'); const pend = all.filter((s) => s.required); if (pend.length) throw new ConflictException(`Quedan ${pend.length} paradas sin resolver`);
+    // lo que no era obligatorio (clientes sin pedido, pedidos para mañana) queda omitido y los pedidos vuelven a estar disponibles
+    for (const o of all) await this.db.update(runStops).set({ status: 'OMITIDA' }).where(eq(runStops.id, o.id));
+    const sIds = all.map((o) => o.saleId).filter(Boolean) as string[]; if (sIds.length) await this.db.update(sales).set({ status: 'CONFIRMADA' }).where(and(inArray(sales.id, sIds), eq(sales.status, 'DESPACHADA')));
     await this.db.update(deliveryRuns).set({ status: 'CERRADA', closedAt: new Date() }).where(eq(deliveryRuns.id, id)); await this.track.record(this.db, a, { runId: id, kind: 'CIERRE', ...g as any }); return { id, status: 'CERRADA' };
   }
   /** Lo que el sistema dice que el repartidor tiene que entregar: cobros vigentes registrados en la jornada, por medio de pago. */
@@ -305,18 +327,18 @@ class LogisticsController {
   @Get('delivery-routes') @Requires('logistica.ver')
   async list(@CurrentActor() a: Actor) {
     const rows = await this.db.select({ r: deliveryRoutes, user: users.fullName, n: sql<number>`(select count(*)::int from route_customers rc where rc.route_id = ${deliveryRoutes.id})` }).from(deliveryRoutes).leftJoin(users, eq(users.id, deliveryRoutes.defaultUserId)).where(eq(deliveryRoutes.companyId, a.companyId)).orderBy(deliveryRoutes.weekday, deliveryRoutes.code);
-    return rows.map((x) => ({ ...x.r, defaultUser: x.user, customers: x.n }));
+    return rows.map((x) => ({ ...x.r, weekdays: dias(x.r), defaultUser: x.user, customers: x.n }));
   }
   @Post('delivery-routes') @Requires('logistica.gestionar')
   async createRoute(@CurrentActor() a: Actor, @Body() b: RouteDto) {
     if (b.defaultUserId) { const [u] = await this.db.select({ id: users.id }).from(users).where(and(eq(users.id, b.defaultUserId), eq(users.companyId, a.companyId))); if (!u) throw new NotFoundException('Usuario inexistente'); }
-    try { const [r] = await this.db.insert(deliveryRoutes).values({ companyId: a.companyId, code: b.code.toUpperCase(), name: b.name, startTime: b.startTime ?? '07:00', kind: b.kind ?? 'REPARTO', weekday: b.weekday ?? null, defaultUserId: b.defaultUserId ?? null }).returning(); await this.audit.log(this.db, a, { action: 'RUTA_CREAR', entity: 'delivery_route', entityId: r.id, after: b }); return r; }
+    try { const [r] = await this.db.insert(deliveryRoutes).values({ companyId: a.companyId, code: b.code.toUpperCase(), name: b.name, startTime: b.startTime ?? '07:00', kind: b.kind ?? 'REPARTO', ...(() => { const d = cleanDays(b.weekdays ?? (b.weekday ? [b.weekday] : [])); return { weekdays: d, weekday: d[0] ?? null }; })(), defaultUserId: b.defaultUserId ?? null }).returning(); await this.audit.log(this.db, a, { action: 'RUTA_CREAR', entity: 'delivery_route', entityId: r.id, after: b }); return r; }
     catch (e: any) { if (e?.code === '23505' || String(e?.message).includes('routes_company_code')) throw new ConflictException('Ya existe una ruta con ese código'); throw e; }
   }
   @Patch('delivery-routes/:id') @Requires('logistica.gestionar') async updateRoute(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() b: RouteEditDto) {
     await this.svc.route(a, id); const set: Partial<typeof deliveryRoutes.$inferInsert> = {};
     if (b.name) set.name = b.name; if (b.startTime) set.startTime = b.startTime; if (typeof b.active === 'boolean') set.active = b.active; if (b.kind) set.kind = b.kind;
-    if (b.weekday !== undefined) { if (b.weekday !== null && !(Number.isInteger(b.weekday) && b.weekday >= 1 && b.weekday <= 7)) throw new BadRequestException('Día de la semana inválido'); set.weekday = b.weekday; }
+    if (b.weekdays !== undefined || b.weekday !== undefined) { const raw = b.weekdays ?? (b.weekday ? [b.weekday] : []); if (Array.isArray(raw) && raw.some((x) => !(Number.isInteger(x) && x >= 1 && x <= 7))) throw new BadRequestException('Día de la semana inválido'); const d = cleanDays(raw); set.weekdays = d; set.weekday = d[0] ?? null; }
     if (b.defaultUserId !== undefined) { if (b.defaultUserId) { const [u] = await this.db.select({ id: users.id }).from(users).where(and(eq(users.id, b.defaultUserId), eq(users.companyId, a.companyId))); if (!u) throw new NotFoundException('Usuario inexistente'); } set.defaultUserId = b.defaultUserId || null; }
     if (!Object.keys(set).length) throw new BadRequestException('No hay nada para cambiar');
     const [r] = await this.db.update(deliveryRoutes).set(set).where(eq(deliveryRoutes.id, id)).returning(); await this.audit.log(this.db, a, { action: 'RUTA_EDITAR', entity: 'delivery_route', entityId: id, after: b }); return r;
@@ -338,7 +360,8 @@ class LogisticsController {
     return rows.map((x) => ({ ...x.r, route: x.route, kind: x.kind, driver: x.driver, stops: x.total, done: x.done, withSale: x.withSale, settled: x.settled }));
   }
   @Get('runs/:id') @Requires('logistica.ver') async get(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string) { const r = await this.svc.run(a, id); if (!can(a, 'logistica.gestionar') && r.driverId !== a.id) throw new ForbiddenException('Ese reparto no está asignado a vos'); const [route] = await this.db.select().from(deliveryRoutes).where(eq(deliveryRoutes.id, r.routeId)); return { ...r, route: route.name, kind: route.kind, stops: await this.svc.stops(id), collected: (await this.svc.settlement(a, id)).expected }; }
-  @Post('runs/:id/stops') @Requires('logistica.gestionar') addStop(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() b: AddStopDto) { return this.svc.addStop(a, id, b.saleId); }
+  @Get('pending-deliveries') @Requires('logistica.ver') pendingDel(@CurrentActor() a: Actor) { return this.svc.pendingDeliveries(a); }
+  @Post('runs/:id/stops') @Requires('logistica.ver') addStop(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() b: AddStopDto) { return this.svc.addStop(a, id, b.saleId); }
   @Post('runs/:id/extra-stop') @HttpCode(200) @Requires('logistica.ver') extra(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() b: ExtraStopDto) { return this.svc.extraStop(a, id, b); }
   @Post('runs/:id/plan') @HttpCode(200) @Requires('logistica.gestionar') plan(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string) { return this.svc.plan(a, id); }
   @Get('runs/:id/solve') @Requires('logistica.gestionar') async solve(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string) { const r = await this.svc.solve(a, id); return { currentKm: r.currentKm, optimizedKm: r.optimizedKm, savedKm: r.savedKm, unlocated: r.unlocated, order: r.ordered.map((s) => s.id) }; }

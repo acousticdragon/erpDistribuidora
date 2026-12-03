@@ -44,7 +44,7 @@ class SyncController {
     for (const it of b.items) {
       try {
         let r: any;
-        if (it.kind === 'SALE') { if (!can(a, 'ventas.crear')) throw new ForbiddenException('Sin permiso para vender'); r = await this.sales.create(a, { ...it.payload, clientRequestId: it.clientRequestId, deviceId: b.deviceId ?? it.payload.deviceId, origin: it.payload.origin ?? 'OFFLINE' }, { force: true });
+        if (it.kind === 'SALE') { if (!can(a, 'ventas.crear')) throw new ForbiddenException('Sin permiso para vender'); r = await this.sales.create(a, { ...it.payload, clientRequestId: it.clientRequestId, deviceId: b.deviceId ?? it.payload.deviceId, origin: it.payload.origin ?? (can(a, 'ventas.mostrador') ? 'OFFLINE' : 'PREVENTA') }, { force: true });
           if (!r?.duplicate) { const g = it.payload.geo ?? {}; await this.track.record(this.db, a, { runId: await this.hooks.activeRunId(a), kind: 'PEDIDO', customerId: r.customerId ?? it.payload.customerId, saleId: r.id, amount: r.total, lat: g.lat, lng: g.lng, accuracy: g.accuracy, clientRequestId: `${it.clientRequestId}-ev` }); } }
         else if (it.kind === 'VISIT') { if (!can(a, 'visitas.registrar')) throw new ForbiddenException('Sin permiso'); r = await this.visit(a, { ...it.payload, clientRequestId: it.clientRequestId }); await this.track.record(this.db, a, { runId: await this.hooks.activeRunId(a), kind: 'VISITA', customerId: it.payload.customerId, result: it.payload.result, note: it.payload.note, lat: it.payload.lat, lng: it.payload.lng, clientRequestId: `${it.clientRequestId}-ev` }); }
         else if (it.kind === 'VSTOP') { if (!can(a, 'visitas.registrar')) throw new ForbiddenException('Sin permiso'); r = await this.hooks.visitStop(a, { ...it.payload, clientRequestId: it.clientRequestId }); }
