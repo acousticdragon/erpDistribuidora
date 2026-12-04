@@ -111,8 +111,8 @@ class AccountsController {
   }
   @Post('customers') @Requires('clientes.gestionar')
   async create(@CurrentActor() a: Actor, @Body() b: CustomerDto, @Headers('x-app') app?: string) {
-    // Desde la app del celular solo pueden dar de alta clientes el Administrador y el Preventista (permiso 'clientes.crear_movil'); el resto ni usa esa app.
-    if (app === 'movil' && !(can(a, 'app.movil') && can(a, 'clientes.crear_movil'))) throw new ForbiddenException('Desde el celular solo el Administrador y el Preventista pueden crear clientes');
+    // Desde la app del celular solo pueden dar de alta clientes el Administrador y el Preventista (permiso 'clientes.crear_movil'); el chofer y el resto no.
+    if (app === 'movil' && !can(a, 'clientes.crear_movil')) throw new ForbiddenException('Desde el celular solo el Administrador y el Preventista pueden crear clientes');
     let cuit: string | undefined;
     if (b.cuit) { if (!validCuit(b.cuit)) throw new BadRequestException('El CUIT no es válido'); cuit = fmtCuit(b.cuit); const [ex] = await this.db.select().from(customers).where(and(eq(customers.companyId, a.companyId), eq(customers.cuit, cuit))); if (ex) throw new ConflictException(`Ya existe un cliente con ese CUIT: ${ex.tradeName}`); }
     const kind = b.kind ?? (cuit ? 'NORMAL' : 'PROVISORIO'); if (kind === 'NORMAL' && !cuit) throw new BadRequestException('Un cliente definitivo necesita CUIT; si no lo tenés, cargalo como provisorio');

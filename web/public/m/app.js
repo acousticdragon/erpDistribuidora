@@ -57,51 +57,77 @@ async function send(kind, payload, label) {
 }
 
 // ---------- estado ----------
-const S = { me: null, view: 'home', tab: null, runs: {}, cat: null, order: null, sheet: null, loading: false, share: ls.get('m.share', true), pend: [], offline: false, habit: null };
+const S = { me: null, view: 'home', tab: null, runs: {}, cat: null, order: null, sheet: null, loading: false, share: ls.get('m.share', true), pend: [], offline: false, habit: null, cust: [], prod: [], q: '' };
 const can = (p) => S.me && S.me.permissions.includes(p);
 const canNewCustomer = () => can('clientes.gestionar') && can('clientes.crear_movil');
+// Todo lo que baja del servidor se guarda en el celular separado por usuario: al cambiar de cuenta se usa lo guardado de esa cuenta, sin volver a descargar.
+const uk = (k) => 'm.u.' + (S.me ? S.me.id : '-') + '.' + k;
+const uget = (k, d) => ls.get(uk(k), d), uset = (k, v) => ls.set(uk(k), v);
+// La app se arma sola según lo que el rol de cada usuario permite.
+const MODS = () => [...(can('pedidos.tomar') ? [['PREVENTA', 'Pedidos']] : []), ...(can('logistica.repartir') ? [['REPARTO', 'Reparto']] : []), ...(can('clientes.ver') ? [['CLIENTES', 'Clientes']] : []), ...(can('productos.ver') ? [['PRODUCTOS', 'Precios']] : [])];
+function useLocal() { S.runs = { PREVENTA: uget('run.PREVENTA', null), REPARTO: uget('run.REPARTO', null) }; S.cat = uget('cat', null); S.cust = uget('cust', []); S.prod = uget('prod', []); S.pend = uget('pend', []); S.habit = null; S.order = null; S.sheet = null; S.q = ''; const ms = MODS().map((m) => m[0]); const t = uget('tab', null); S.tab = ms.includes(t) ? t : ms[0] || null; }
 const roles = () => [...(can('pedidos.tomar') ? ['PREVENTA'] : []), ...(can('logistica.repartir') ? ['REPARTO'] : [])];
 
 async function loadRun(kind) {
   try {
     const rs = (await api('GET', `/runs?date=${today()}&mine=1`)).filter((r) => r.kind === kind); const cur = rs.find((r) => r.status !== 'CERRADA') || rs[0];
-    if (!cur) { S.runs[kind] = null; ls.set('m.run.' + kind, null); return; }
-    const full = await api('GET', '/runs/' + cur.id); if (kind === 'REPARTO') full.stops = full.stops.filter((x) => x.saleId); S.runs[kind] = full; ls.set('m.run.' + kind, full); S.offline = false;
-    if (kind === 'REPARTO') S.pend = await api('GET', '/pending-deliveries').catch(() => []);
+    if (!cur) { S.runs[kind] = null; uset('run.' + kind, null); return; }
+    const full = await api('GET', '/runs/' + cur.id); if (kind === 'REPARTO') full.stops = full.stops.filter((x) => x.saleId); S.runs[kind] = full; uset('run.' + kind, full); S.offline = false;
+    if (kind === 'REPARTO') { S.pend = await api('GET', '/pending-deliveries').catch(() => uget('pend', [])); uset('pend', S.pend); }
     if (kind === 'PREVENTA' && full.status !== 'CERRADA') { const h = await api('GET', `/runs/${full.id}/habit-order`).catch(() => null); S.habit = h && h.changed ? h : null; }
-  } catch (e) { if (e.net) { S.runs[kind] = ls.get('m.run.' + kind, null); S.offline = true; } else toast(e.message, true); }
+  } catch (e) { if (e.net) { S.runs[kind] = uget('run.' + kind, null); S.offline = true; } else toast(e.message, true); }
 }
 async function loadCatalog() {
-  try { const c = await api('GET', '/sync/bootstrap'); S.cat = c; ls.set('m.cat', c); } catch { S.cat = ls.get('m.cat', null); }
+  try { const c = await api('GET', '/sync/bootstrap'); S.cat = c; uset('cat', c); } catch { S.cat = uget('cat', null); }
 }
+async function loadCustomers() { if (!can('clientes.ver')) return; try { const r = await api('GET', '/customers'); S.cust = r.map((c) => ({ id: c.id, code: c.code, name: c.tradeName, cuit: c.cuit, phone: c.phone, address: c.address, lat: c.lat, lng: c.lng, bal: c.balance, kind: c.kind })); uset('cust', S.cust); } catch { /* sin señal: queda lo guardado */ } }
+async function loadProducts() { if (!can('productos.ver')) return; try { const r = await api('GET', '/products'); S.prod = r.map((p) => ({ id: p.id, code: p.code, name: p.name, price: p.price, barcode: p.barcode })); uset('prod', S.prod); } catch { /* sin señal: queda lo guardado */ } }
 const priceFor = (c, p) => { const it = c && c.priceListId ? S.cat.priceListItems.find((x) => x.priceListId === c.priceListId && x.productId === p.id) : null; return Number((it && it.price) ?? p.price ?? 0); };
 
+// Al abrir: si ya hay un usuario guardado en este celular se muestra al instante con lo que tiene guardado (aunque no haya señal) y se verifica en segundo plano.
+const tk = () => (tok() || '').slice(-16);
+function rememberUser(me) { const l = ls.get('m.users', []).filter((x) => x.id !== me.id); ls.set('m.users', [{ id: me.id, u: me.username, n: me.fullName }, ...l].slice(0, 6)); }
 async function boot() {
-  if (tok()) { try { S.me = await api('GET', '/auth/me'); } catch { /* login */ } }
-  if (S.me) { if (ls.get('m.owner', null) !== S.me.id) { ls.set('m.cat', null); ls.set('m.run.PREVENTA', null); ls.set('m.run.REPARTO', null); ls.set('m.owner', S.me.id); } S.tab = roles()[0] || null; await refresh(); } render();
+  if (!tok()) { S.me = null; return render(); }
+  const last = ls.get('m.last', null);
+  if (last && last.tk === tk()) { S.me = last.me; useLocal(); render(); }
+  let fresh = null;
+  try { fresh = await api('GET', '/auth/me'); } catch (e) { if (!e.net) { S.me = null; return render(); } }
+  if (fresh) { const changed = !S.me || S.me.id !== fresh.id; S.me = fresh; ls.set('m.last', { tk: tk(), me: fresh }); rememberUser(fresh); if (changed) useLocal(); }
+  if (!S.me) return render();
+  S.offline = !fresh;
+  if (fresh) await refresh(false); else render();
 }
-async function refresh() { if (S.loading) return; S.loading = true; render(); await Promise.all(roles().map(loadRun)); if (can('pedidos.tomar')) loadCatalog(); await flush(); S.loading = false; render(); }
+// force = descargar todo. Si no, solo se descarga cuando algo cambió desde la última vez que esta cuenta se sincronizó (así cambiar de usuario no baja todo de nuevo).
+async function refresh(force = true) {
+  if (S.loading) return; S.loading = true; render();
+  let rev = null; try { rev = (await api('GET', '/sync/rev')).rev; } catch { /* sin señal */ }
+  const stale = force || (rev !== null && (rev !== uget('rev', null) || Date.now() - uget('at', 0) > 6 * 3600e3));
+  if (stale) { await Promise.all([...roles().map(loadRun), can('pedidos.tomar') ? loadCatalog() : null, loadCustomers(), loadProducts()]); if (rev !== null && !S.offline) { uset('rev', rev); uset('at', Date.now()); } }
+  await flush(); S.loading = false; render();
+}
 
 // ---------- pantallas ----------
 function render() {
   if (!S.me) return login();
   if (S.sheet) return sheet();
   if (S.order) return orderView();
-  if (!can('app.movil')) { app.innerHTML = head('ERP móvil', '<button class="s z" data-a="logout">Salir</button>') + '<div class="c">Esta aplicación es solo para preventistas, repartidores y administradores. Tu usuario no la tiene habilitada.</div>'; bind(); return; }
-  if (!roles().length) { app.innerHTML = head('ERP móvil') + '<div class="c">Tu usuario no tiene preventa ni reparto activados. Pedile al administrador que te los active.</div>'; bind(); return; }
+  if (!MODS().length) { app.innerHTML = head(S.me.fullName || S.me.username, '<button class="s z" data-a="logout">Salir</button>') + '<div class="c">Tu usuario todavía no tiene opciones habilitadas para el celular. Pedile al administrador que te habilite alguna.</div>'; bind(); return; }
   const kind = S.tab, run = S.runs[kind], pend = outbox().length;
   let h = head(S.me.fullName || S.me.username, `${canNewCustomer() ? '<button class="s z" data-a="newc">+ Cliente</button>' : ''}<button class="s z" data-a="refresh">${S.loading ? '…' : '↻'}</button><button class="s z" data-a="logout">Salir</button>`);
-  if (roles().length > 1) h += `<div class="tabs">${roles().map((k) => `<button class="${k === kind ? '' : 's'}" data-a="tab" data-k="${k}">${k === 'PREVENTA' ? 'Pedidos' : 'Reparto'}</button>`).join('')}</div>`;
+  if (MODS().length > 1) h += `<div class="tabs" style="flex-wrap:wrap">${MODS().map(([k, l]) => `<button class="${k === kind ? '' : 's'}" data-a="tab" data-k="${k}">${l}</button>`).join('')}</div>`;
   if (S.offline) h += '<div class="c warn">Sin conexión: se muestra lo último guardado.</div>';
   if (pend) h += `<div class="c warn r"><span class="g">${pend} movimiento(s) sin enviar${outbox().some((i) => i.err) ? ' (alguno con error)' : ''}</span><button class="z" data-a="flush">Enviar</button></div>`;
   if (outbox().some((i) => i.err)) h += outbox().filter((i) => i.err).map((i) => `<div class="c bad">${esc(i.label)}: ${esc(i.err)}<div><button class="z d" data-a="drop" data-id="${i.id}">Descartar</button></div></div>`).join('');
-  if (!run) h += `<div class="c m">No tenés ${kind === 'PREVENTA' ? 'ruta de pedidos' : 'reparto'} asignado para hoy.</div>`;
+  if (kind === 'CLIENTES' || kind === 'PRODUCTOS') h += '<input id="q" placeholder="' + (kind === 'CLIENTES' ? 'Buscar cliente (nombre, código, CUIT)' : 'Buscar producto (nombre, código, barras)') + '" autocomplete="off"><div id="res"></div>';
+  else if (!run) h += `<div class="c m">No tenés ${kind === 'PREVENTA' ? 'ruta de pedidos' : 'reparto'} asignado para hoy.</div>`;
   else h += kind === 'PREVENTA' ? preventa(run) : reparto(run);
-  app.innerHTML = h; bind();
+  app.innerHTML = h; bind(); if (kind === 'CLIENTES' || kind === 'PRODUCTOS') bindList(kind);
 }
 const head = (t, r = '') => `<header><b>${esc(t)}</b>${r}</header>`;
 function login() {
-  app.innerHTML = head('ERP móvil') + `<div class="c"><label>Usuario</label><input id="u" autocomplete="username" autocapitalize="none"><label>Contraseña</label><input id="p" type="password" autocomplete="current-password"><div style="height:12px"></div><button data-a="login" style="width:100%">Entrar</button></div>`;
+  const us = ls.get('m.users', []); app.innerHTML = head('ERP móvil') + `<div class="c">${us.length ? '<div class="m">Cuentas en este celular (tocá para elegir)</div><div class="r" style="flex-wrap:wrap;margin:6px 0">' + us.map((x) => `<button class="s z" data-u="${esc(x.u)}">${esc(x.n || x.u)}</button>`).join('') + '</div>' : ''}<label>Usuario</label><input id="u" autocomplete="username" autocapitalize="none"><label>Contraseña</label><input id="p" type="password" autocomplete="current-password"><div style="height:12px"></div><button data-a="login" style="width:100%">Entrar</button></div>`;
+  app.querySelectorAll('[data-u]').forEach((b) => { b.onclick = () => { document.getElementById('u').value = b.dataset.u; document.getElementById('p').focus(); }; });
   document.querySelector('[data-a=login]').onclick = async () => { try { const r = await api('POST', '/auth/login', { username: document.getElementById('u').value.trim(), password: document.getElementById('p').value }); localStorage.setItem('erp.token', r.token); await boot(); } catch (e) { toast(e.message, true); } };
 }
 const pendingOf = (run, kind) => run.stops.filter((s) => s.status === 'PENDIENTE' && (kind === 'PREVENTA' || s.required));
@@ -141,7 +167,7 @@ async function act(a, d) {
   try {
     if (a === 'refresh') return refresh();
     if (a === 'logout') { try { localStorage.removeItem('erp.token'); } catch { /* */ } S.me = null; return render(); }
-    if (a === 'tab') { S.tab = d.k; return render(); }
+    if (a === 'tab') { S.tab = d.k; S.q = ''; uset('tab', d.k); return render(); }
     if (a === 'flush') { await flush(); return render(); }
     if (a === 'drop') { ls.set('m.out', rawOut().filter((i) => i.id !== d.id)); return render(); }
     if (a === 'map') return showMap(run);
@@ -154,9 +180,9 @@ async function act(a, d) {
     if (a === 'up' || a === 'down' || a === 'first') {
       const i = +d.i, pend = run.stops.map((x, k) => k).filter((k) => run.stops[k].status === 'PENDIENTE'); const pos = pend.indexOf(i); const tgt = a === 'first' ? 0 : a === 'up' ? pos - 1 : pos + 1;
       if (tgt < 0 || tgt >= pend.length || tgt === pos) return; const items = pend.map((k) => run.stops[k]); const [it] = items.splice(pos, 1); items.splice(tgt, 0, it); pend.forEach((k, n) => { run.stops[k] = items[n]; });
-      ls.set('m.run.' + kind, run); render(); api('PUT', `/runs/${run.id}/order`, { stopIds: items.map((x) => x.id) }).catch((e) => toast(e.net ? 'Orden guardado solo en este celular (sin señal)' : e.message, !e.net)); return;
+      uset('run.' + kind, run); render(); api('PUT', `/runs/${run.id}/order`, { stopIds: items.map((x) => x.id) }).catch((e) => toast(e.net ? 'Orden guardado solo en este celular (sin señal)' : e.message, !e.net)); return;
     }
-    if (a === 'habit') { const h = S.habit; const byId = new Map(run.stops.map((x) => [x.id, x])); const pend = run.stops.map((x, k) => k).filter((k) => run.stops[k].status === 'PENDIENTE'); h.order.forEach((id, n) => { if (byId.has(id) && pend[n] !== undefined) run.stops[pend[n]] = byId.get(id); }); S.habit = null; ls.set('m.run.' + kind, run); render(); await api('PUT', `/runs/${run.id}/order`, { stopIds: h.order }).catch(() => {}); return toast('Orden de costumbre aplicado'); }
+    if (a === 'habit') { const h = S.habit; const byId = new Map(run.stops.map((x) => [x.id, x])); const pend = run.stops.map((x, k) => k).filter((k) => run.stops[k].status === 'PENDIENTE'); h.order.forEach((id, n) => { if (byId.has(id) && pend[n] !== undefined) run.stops[pend[n]] = byId.get(id); }); S.habit = null; uset('run.' + kind, run); render(); await api('PUT', `/runs/${run.id}/order`, { stopIds: h.order }).catch(() => {}); return toast('Orden de costumbre aplicado'); }
     if (a === 'nohabit') { S.habit = null; return render(); }
     if (a === 'sugg') {
       const r = await api('POST', `/runs/${run.id}/suggest-reorder`); if (!r.suggestion) return toast(r.reason || 'Ya está bien ordenado');
@@ -196,11 +222,43 @@ async function saveOrder() {
     const payload = { pointOfSaleId: cat.pointsOfSale[0] && cat.pointsOfSale[0].id, customerId: o.stop.customerId, paymentTerm: 'CUENTA_CORRIENTE', origin: 'PREVENTA', clientCreatedAt: new Date().toISOString(), lines: o.lines.map((l) => ({ productId: l.productId, quantity: l.qty, unitPrice: String(l.price) })), geo: g || undefined };
     if (!payload.pointOfSaleId) throw { message: 'Tu usuario no tiene punto de venta asignado' };
     const sent = await send('SALE', payload, `${o.stop.customer} · ${money(total)}`);
-    const run = S.runs.PREVENTA; if (run) { run.stops.forEach((s) => { if (s.customerId === o.stop.customerId) { s.hasOrder = true; s.orderCount = (s.orderCount || 0) + 1; } }); ls.set('m.run.PREVENTA', run); }
+    const run = S.runs.PREVENTA; if (run) { run.stops.forEach((s) => { if (s.customerId === o.stop.customerId) { s.hasOrder = true; s.orderCount = (s.orderCount || 0) + 1; } }); uset('run.PREVENTA', run); }
     S.order = null; toast(sent ? 'Pedido guardado ✔' : 'Pedido guardado: se envía solo cuando haya señal'); render();
   } catch (e) { toast(e.message || 'Error', true); } finally { saving = false; }
 }
 
+// ---------- clientes y precios: se guardan en el celular y se buscan sin señal ----------
+const norm = (s) => String(s == null ? '' : s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+function listRows(kind, q) {
+  const n = norm(q).trim();
+  if (kind === 'CLIENTES') {
+    const all = n ? S.cust.filter((c) => norm(c.name + ' ' + c.code + ' ' + (c.cuit || '')).includes(n)) : S.cust; const rows = all.slice(0, 40);
+    if (!rows.length) return '<div class="c m">' + (S.cust.length ? 'Sin resultados.' : 'Todavía no hay clientes guardados en este celular: conectate una vez para descargarlos.') + '</div>';
+    return rows.map((c) => `<div class="c" data-c="${c.id}"><div class="r"><div class="g"><span class="t">${esc(c.name)}</span><div class="m">${esc(c.code)} · ${esc(c.address || 'Sin dirección')}</div></div>${c.bal !== undefined && Number(c.bal) !== 0 ? `<span class="tag ${Number(c.bal) > 0 ? 'warn' : 'ok'}">${money(c.bal)}</span>` : ''}</div></div>`).join('') + (all.length > 40 ? '<div class="m" style="text-align:center">Mostrando 40: escribí para acotar</div>' : '');
+  }
+  const all = n ? S.prod.filter((p) => norm(p.name + ' ' + p.code).includes(n) || (p.barcode && String(p.barcode) === q.trim())) : S.prod; const rows = all.slice(0, 40);
+  if (!rows.length) return '<div class="c m">' + (S.prod.length ? 'Sin resultados.' : 'Todavía no hay productos guardados en este celular: conectate una vez para descargarlos.') + '</div>';
+  return rows.map((p) => `<div class="c"><div class="r"><div class="g"><span class="t">${esc(p.name)}</span><div class="m">${esc(p.code)}</div></div><b>${money(p.price)}</b></div></div>`).join('') + (all.length > 40 ? '<div class="m" style="text-align:center">Mostrando 40: escribí para acotar</div>' : '');
+}
+function bindList(kind) {
+  const q = document.getElementById('q'), res = document.getElementById('res'); if (!q) return; q.value = S.q;
+  const paint = () => { res.innerHTML = listRows(kind, S.q); res.querySelectorAll('[data-c]').forEach((el) => { el.onclick = () => { S.sheet = { type: 'cust', c: S.cust.find((x) => x.id === el.dataset.c) }; render(); }; }); };
+  q.oninput = () => { S.q = q.value; paint(); }; paint();
+}
+function custSheet() {
+  const c = S.sheet.c, canPay = can('cobranzas.registrar') && c.kind !== 'CONSUMIDOR_FINAL';
+  app.innerHTML = head(c.name, '<button class="s z" data-s="x">Volver</button>') + `<div class="c"><div class="m">${esc(c.code)}${c.cuit ? ' · CUIT ' + esc(c.cuit) : ''}</div><div>${esc(c.address || 'Sin dirección')}</div>${c.phone ? `<div style="margin-top:6px"><a href="tel:${esc(c.phone)}" style="color:var(--ac)">${esc(c.phone)}</a></div>` : ''}${c.bal !== undefined ? `<div class="m" style="margin-top:8px">Saldo de cuenta corriente</div><div class="t" style="font-size:22px">${money(c.bal)}</div>` : ''}${c.lat ? `<a href="https://www.google.com/maps/dir/?api=1&destination=${c.lat},${c.lng}" target="_blank" rel="noreferrer"><button class="s" style="width:100%;margin-top:8px">Cómo llegar</button></a>` : ''}</div>`
+    + (canPay ? `<div class="c"><div class="t">Registrar cobro</div><label>Importe</label><input id="amt" inputmode="decimal" placeholder="0"><label>Cómo pagó</label><select id="mth"><option value="EFECTIVO">Efectivo</option><option value="TRANSFERENCIA">Transferencia</option><option value="OTRO">Otro</option></select><div style="height:12px"></div><button data-s="pay" style="width:100%">Registrar cobro</button><p class="m">Sin señal queda guardado y se envía solo. El efectivo necesita tu caja abierta.</p></div>` : '');
+  app.querySelectorAll('[data-s]').forEach((el) => { el.onclick = async () => {
+    if (el.dataset.s === 'x') { S.sheet = null; return render(); }
+    const amt = document.getElementById('amt').value.replace(',', '.'); if (!(Number(amt) > 0)) return toast('Escribí el importe', true);
+    el.disabled = true;
+    try {
+      const sent = await send('HTTP', { method: 'POST', path: '/payments', body: { customerId: c.id, amount: amt, method: document.getElementById('mth').value } }, `Cobro ${money(amt)} · ${c.name}`); S.sheet = null;
+      toast(sent ? 'Cobro registrado ✔' : 'Guardado sin señal: se envía solo al volver'); render(); if (sent) loadCustomers().then(render);
+    } catch (e) { toast(e.message || 'Error', true); el.disabled = false; }
+  }; });
+}
 // ---------- hojas: visita sin pedido / resolver entrega ----------
 function customerSheet() {
   app.innerHTML = head('Nuevo cliente', '<button class="s z" data-s="x">Volver</button>') + `<div class="c"><label>Nombre del negocio *</label><input id="cn" autocomplete="off"><label>Dirección</label><input id="ca"><label>Teléfono</label><input id="cp" inputmode="tel"><label>CUIT (si no lo tenés, queda como provisorio)</label><input id="cc" inputmode="numeric"><p class="m">Se toma tu ubicación actual como ubicación del negocio. El código lo asigna el sistema solo.</p><div style="height:8px"></div><button data-s="ok" style="width:100%">Guardar cliente</button></div>`;
@@ -211,12 +269,13 @@ function customerSheet() {
     try {
       const g = await mustLocate('Guardar el cliente'); const body = { tradeName: name, ...(v('ca') ? { address: v('ca') } : {}), ...(v('cp') ? { phone: v('cp') } : {}), ...(v('cc') ? { cuit: v('cc') } : {}), ...(g ? { lat: g.lat, lng: g.lng } : {}) };
       const sent = await send('HTTP', { method: 'POST', path: '/customers', body }, `Cliente nuevo: ${name}`); S.sheet = null;
-      toast(sent ? 'Cliente creado ✔ (quedó en tu cartera)' : 'Guardado sin señal: se crea y recibe su código al sincronizar'); render(); if (sent) loadCatalog();
+      toast(sent ? 'Cliente creado ✔ (quedó en tu cartera)' : 'Guardado sin señal: se crea y recibe su código al sincronizar'); render(); if (sent) { loadCatalog(); loadCustomers().then(render); }
     } catch (e) { toast(e.message || 'Error', true); el.disabled = false; }
   }; });
 }
 function sheet() {
   if (S.sheet.type === 'customer') return customerSheet();
+  if (S.sheet.type === 'cust') return custSheet();
   const sh = S.sheet, s = sh.stop;
   if (sh.type === 'visit') {
     app.innerHTML = head(s.customer, '<button class="s z" data-s="x">Volver</button>') + `<div class="c"><label>Resultado</label><select id="res"><option value="SIN_PEDIDO">No quiso pedir</option><option value="CERRADO">Estaba cerrado</option><option value="AUSENTE">No estaba</option></select><label>Nota (opcional)</label><input id="nt"><div style="height:12px"></div><button data-s="ok" style="width:100%">Guardar visita</button></div>`;
@@ -235,7 +294,7 @@ function sheet() {
         const st = a === 'del' ? 'ENTREGADA' : 'NO_ENTREGADA';
         await send('STOP', { stopId: s.id, status: st, note, collect, collectMethod: collect ? document.getElementById('mth').value : undefined, ...(g || {}) }, `${s.customer} · ${st}`); s.status = st;
       }
-      const run = S.runs[S.tab]; ls.set('m.run.' + S.tab, run); S.sheet = null; toast('Registrado ✔'); await loadRun(S.tab); render();
+      const run = S.runs[S.tab]; uset('run.' + S.tab, run); S.sheet = null; toast('Registrado ✔'); await loadRun(S.tab); render();
     } catch (e) { toast(e.message || 'Error', true); el.disabled = false; }
   }; });
 }
@@ -271,7 +330,7 @@ function schedulePing() { clearInterval(pingT); if (!S.share || !S.me) return; p
 let lastRev = null;
 async function pollRev() {
   if (!S.me || document.hidden || S.order || S.sheet || mapObj || S.loading) return;
-  try { const r = await api('GET', '/sync/rev'); const changed = lastRev !== null && r.rev !== lastRev; lastRev = r.rev; if (changed) { await flush(); await Promise.all(roles().map(loadRun)); if (!S.order && !S.sheet && !mapObj) render(); } } catch { /* sin señal */ }
+  try { const r = await api('GET', '/sync/rev'); const changed = lastRev !== null && r.rev !== lastRev; lastRev = r.rev; if (changed) { await flush(); await Promise.all([...roles().map(loadRun), loadCustomers(), loadProducts()]); uset('rev', r.rev); if (!S.order && !S.sheet && !mapObj) render(); } } catch { /* sin señal */ }
 }
 setInterval(pollRev, 60000);
 window.addEventListener('online', () => { flush().then(() => { render(); pollRev(); }); });
