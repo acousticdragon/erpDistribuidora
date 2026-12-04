@@ -5,7 +5,7 @@ import { get, getToken, post, setToken, setUnauthorizedHandler } from './api';
 import { clearCache, ensureCacheOwner, flush, onOutboxChange, outboxList, setOutboxUser } from './offline';
 import { bumpSync } from './syncbus';
 import { Me, SessionCtx } from './session';
-import { Btn, Field, Modal, ToastProvider, useAction, useToast } from './ui';
+import { Btn, Field, Modal, ToastProvider, useAction, useConfirm, useToast } from './ui';
 import Dashboard from './pages/Dashboard';
 import Sell from './pages/Sell';
 import Preventa from './pages/Preventa';
@@ -29,28 +29,28 @@ import Calidad from './pages/Calidad';
 import Comms from './pages/Comms';
 import Outbox from './pages/Outbox';
 
-const ROUTES: { path: string; label: string; perm: string[]; el: () => JSX.Element; group: string }[] = [
-  { path: 'inicio', label: 'Inicio', perm: ['ventas.ver_propias'], el: Dashboard, group: 'Operar' },
-  { path: 'vender', label: 'Vender (mostrador)', perm: ['ventas.mostrador'], el: Sell, group: 'Operar' },
-  { path: 'preventa', label: 'Preventa', perm: ['pedidos.tomar'], el: Preventa, group: 'Operar' },
-  { path: 'reparto', label: 'Mi reparto', perm: ['logistica.repartir'], el: Reparto, group: 'Operar' },
-  { path: 'caja', label: 'Caja', perm: ['cajas.operar'], el: CashPage, group: 'Operar' },
-  { path: 'ventas', label: 'Ventas', perm: ['ventas.ver_propias'], el: Sales, group: 'Gestión' },
-  { path: 'clientes', label: 'Clientes', perm: ['clientes.ver'], el: Customers, group: 'Gestión' },
-  { path: 'productos', label: 'Productos', perm: ['productos.ver'], el: Products, group: 'Gestión' },
-  { path: 'stock', label: 'Stock y lotes', perm: ['inventario.ver'], el: Stock, group: 'Gestión' },
-  { path: 'compras', label: 'Compras y proveedores', perm: ['compras.ver', 'proveedores.ver'], el: Purchases, group: 'Gestión' },
-  { path: 'logistica', label: 'Logística', perm: ['logistica.gestionar'], el: Logistics, group: 'Gestión' },
-  { path: 'facturacion', label: 'Facturación', perm: ['facturacion.ver'], el: Invoicing, group: 'Finanzas' },
-  { path: 'tesoreria', label: 'Tesorería', perm: ['tesoreria.ver'], el: Treasury, group: 'Finanzas' },
-  { path: 'contabilidad', label: 'Contabilidad', perm: ['contabilidad.ver'], el: Accounting, group: 'Finanzas' },
-  { path: 'reportes', label: 'Reportes', perm: ['reportes.ver'], el: Reports, group: 'Análisis' },
-  { path: 'alertas', label: 'Alertas y reposición', perm: ['alertas.ver'], el: Alerts, group: 'Análisis' },
-  { path: 'calidad', label: 'Calidad y frío', perm: ['calidad.ver'], el: Calidad, group: 'Gestión' },
-  { path: 'comunicaciones', label: 'Comunicaciones', perm: ['comunicaciones.ver'], el: Comms, group: 'Gestión' },
-  { path: 'dispositivos', label: 'Dispositivos', perm: ['dispositivos.ver'], el: Devices, group: 'Gestión' },
-  { path: 'portal', label: 'Portal de clientes', perm: ['portal.gestionar', 'reclamos.gestionar'], el: PortalAdmin, group: 'Gestión' },
-  { path: 'admin', label: 'Configuración', perm: ['organizacion.gestionar', 'usuarios.ver'], el: Admin, group: 'Sistema' },
+const ROUTES: { icon: string; path: string; label: string; perm: string[]; el: () => JSX.Element; group: string }[] = [
+  { icon: '⌂', path: 'inicio', label: 'Inicio', perm: ['ventas.ver_propias'], el: Dashboard, group: 'Operar' },
+  { icon: '🛒', path: 'vender', label: 'Vender (mostrador)', perm: ['ventas.mostrador'], el: Sell, group: 'Operar' },
+  { icon: '📝', path: 'preventa', label: 'Preventa', perm: ['pedidos.tomar'], el: Preventa, group: 'Operar' },
+  { icon: '🚚', path: 'reparto', label: 'Mi reparto', perm: ['logistica.repartir'], el: Reparto, group: 'Operar' },
+  { icon: '💵', path: 'caja', label: 'Caja', perm: ['cajas.operar'], el: CashPage, group: 'Operar' },
+  { icon: '🧾', path: 'ventas', label: 'Ventas', perm: ['ventas.ver_propias'], el: Sales, group: 'Gestión' },
+  { icon: '👥', path: 'clientes', label: 'Clientes', perm: ['clientes.ver'], el: Customers, group: 'Gestión' },
+  { icon: '📦', path: 'productos', label: 'Productos', perm: ['productos.ver'], el: Products, group: 'Gestión' },
+  { icon: '🏷️', path: 'stock', label: 'Stock y lotes', perm: ['inventario.ver'], el: Stock, group: 'Gestión' },
+  { icon: '🛍️', path: 'compras', label: 'Compras y proveedores', perm: ['compras.ver', 'proveedores.ver'], el: Purchases, group: 'Gestión' },
+  { icon: '🗺️', path: 'logistica', label: 'Logística', perm: ['logistica.gestionar'], el: Logistics, group: 'Gestión' },
+  { icon: '📄', path: 'facturacion', label: 'Facturación', perm: ['facturacion.ver'], el: Invoicing, group: 'Finanzas' },
+  { icon: '🏦', path: 'tesoreria', label: 'Tesorería', perm: ['tesoreria.ver'], el: Treasury, group: 'Finanzas' },
+  { icon: '📒', path: 'contabilidad', label: 'Contabilidad', perm: ['contabilidad.ver'], el: Accounting, group: 'Finanzas' },
+  { icon: '📊', path: 'reportes', label: 'Reportes', perm: ['reportes.ver'], el: Reports, group: 'Análisis' },
+  { icon: '🔔', path: 'alertas', label: 'Alertas y reposición', perm: ['alertas.ver'], el: Alerts, group: 'Análisis' },
+  { icon: '❄️', path: 'calidad', label: 'Calidad y frío', perm: ['calidad.ver'], el: Calidad, group: 'Gestión' },
+  { icon: '✉️', path: 'comunicaciones', label: 'Comunicaciones', perm: ['comunicaciones.ver'], el: Comms, group: 'Gestión' },
+  { icon: '⚖️', path: 'dispositivos', label: 'Dispositivos', perm: ['dispositivos.ver'], el: Devices, group: 'Gestión' },
+  { icon: '🌐', path: 'portal', label: 'Portal de clientes', perm: ['portal.gestionar', 'reclamos.gestionar'], el: PortalAdmin, group: 'Gestión' },
+  { icon: '⚙️', path: 'admin', label: 'Configuración', perm: ['organizacion.gestionar', 'usuarios.ver'], el: Admin, group: 'Sistema' },
 ];
 const useHash = () => { const [h, setH] = useState(() => location.hash.slice(2) || ''); useEffect(() => { const f = () => setH(location.hash.slice(2) || ''); window.addEventListener('hashchange', f); return () => window.removeEventListener('hashchange', f); }, []); return h; };
 
@@ -68,7 +68,7 @@ function Login({ onLogin }: { onLogin: (m: Me) => void }) {
 
 function Shell({ me, logout }: { me: Me; logout: () => void }) {
   const h = useHash(); const can = (...p: string[]) => p.every((x) => me.permissions.includes(x)); const [open, setOpen] = useState(false);
-  const allowed = ROUTES.filter((r) => r.perm.some((p) => me.permissions.includes(p))); const cur = allowed.find((r) => r.path === h.split('/')[0]) ?? allowed[0]; const [pending, setPending] = useState(0); const [online, setOnline] = useState(navigator.onLine); const [syncAt, setSyncAt] = useState<Date | null>(null); const toast = useToast();
+  const allowed = ROUTES.filter((r) => r.perm.some((p) => me.permissions.includes(p))); const cur = allowed.find((r) => r.path === h.split('/')[0]) ?? allowed[0]; const [pending, setPending] = useState(0); const [online, setOnline] = useState(navigator.onLine); const [syncAt, setSyncAt] = useState<Date | null>(null); const toast = useToast(); const ask = useConfirm(); const leave = async () => { if (pending > 0 && !(await ask({ title: 'Salir con pendientes', danger: true, big: `${pending} sin enviar`, note: 'Lo que cargaste sin conexión queda guardado en este equipo y se envía cuando vuelva a entrar la misma persona con señal. Si salís ahora no se pierde, pero no llega al sistema hasta entonces.', confirm: 'Salir igual' }))) return; logout(); };
   useEffect(() => { const upd = async () => setPending((await outboxList()).length); upd(); return onOutboxChange(upd); }, []);
   useEffect(() => { const on = () => { setOnline(true); flush().catch(() => {}); }; const off = () => setOnline(false); window.addEventListener('online', on); window.addEventListener('offline', off); const t = setInterval(() => navigator.onLine && flush().catch(() => {}), 30000); flush().catch(() => {}); return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); clearInterval(t); }; }, []);
   // Sincronización entre dispositivos: se consulta un contador muy liviano; si cambió (alguien hizo algo en otro equipo) se vuelven a leer las pantallas abiertas.
@@ -85,8 +85,8 @@ function Shell({ me, logout }: { me: Me; logout: () => void }) {
   return <SessionCtx.Provider value={{ me, can, logout }}><div className="shell">
     <header className="top"><button className="menu" onClick={() => setOpen(!open)} aria-label="Menú">☰</button><b className="brand">ERP</b>
       <span className={`pill ${online ? 'on' : 'off'}`} title={syncAt ? `Sincronizado a las ${syncAt.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}` : 'Sincronizando…'}>{online ? 'En línea' : 'Sin conexión'}</span>
-      {pending > 0 && <a className="pill warn" href="#/pendientes">{pending} pendiente{pending > 1 ? 's' : ''} de enviar</a>}<span className="grow" /><span className="who">{me.fullName}</span><Btn kind="ghost" onClick={logout}>Salir</Btn></header>
-    <nav className={`side ${open ? 'open' : ''}`} onClick={() => setOpen(false)}>{groups.map((g) => <div key={g}><small>{g}</small>{allowed.filter((r) => r.group === g).map((r) => <a key={r.path} href={`#/${r.path}`} className={r.path === cur.path && !h.startsWith('pendientes') ? 'on' : ''}>{r.label}</a>)}</div>)}</nav>
+      {pending > 0 && <a className="pill warn" href="#/pendientes">{pending} pendiente{pending > 1 ? 's' : ''} de enviar</a>}<span className="grow" /><span className="who">{me.fullName}</span><Btn kind="ghost" onClick={leave}>Salir</Btn></header>
+    <nav className={`side ${open ? 'open' : ''}`} onClick={() => setOpen(false)}>{groups.map((g) => <div key={g}><small>{g}</small>{allowed.filter((r) => r.group === g).map((r) => <a key={r.path} href={`#/${r.path}`} className={r.path === cur.path && !h.startsWith('pendientes') ? 'on' : ''}><i aria-hidden>{r.icon}</i>{r.label}</a>)}</div>)}</nav>
     <main><Page /></main></div></SessionCtx.Provider>;
 }
 

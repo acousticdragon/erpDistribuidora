@@ -32,7 +32,7 @@ function MiRuta({ goOrder }: { goOrder: (customerId: string, name?: string) => v
   return <>
     <div className="row" style={{ marginBottom: 8 }}>{offline && <Badge tone="amber">Sin conexión</Badge>}<span className="grow" />
       {r.status === 'PLANIFICADA' && <Btn disabled={busy} onClick={() => run(async () => post(`/runs/${r.id}/start`, (await getPosition()) ?? {}), 'Jornada iniciada: tu ubicación se comparte mientras dure').then(load)}>Iniciar mi jornada</Btn>}
-      {r.status === 'EN_CURSO' && <Btn disabled={busy || done < r.stops.length} onClick={() => run(async () => post(`/runs/${r.id}/close`, (await getPosition()) ?? {}), 'Jornada terminada').then(load)}>Terminar jornada</Btn>}</div>
+      {r.status === 'EN_CURSO' && <Btn disabled={busy || done < r.stops.length} onClick={() => run(async () => post(`/runs/${r.id}/close`, (await getPosition()) ?? {}), 'Jornada terminada', { title: 'Terminar la jornada', note: 'Después de cerrar no podés cargar más pedidos en esta ruta.', confirm: 'Terminar jornada' }).then(load)}>Terminar jornada</Btn>}</div>
     <div className="grid g3" style={{ marginBottom: 12 }}><Stat label="Visitados" value={`${done} / ${r.stops.length}`} /><Stat label="Con pedido" value={`${orders} / ${r.stops.length}`} /><Stat label="Ruta" value={r.route} /></div>
     {r.status === 'EN_CURSO' && <div className={`alert ${share.state === 'compartiendo' ? 'ok' : 'warn'}`}>{shareMessage(share.state) || 'Buscando tu ubicación…'}{share.state === 'compartiendo' ? '. Dejá la app abierta.' : ''}</div>}
     {r.status === 'PLANIFICADA' && <div className="alert warn">Tocá "Iniciar mi jornada" para que se registre tu recorrido y empiece a compartirse tu ubicación.</div>}
