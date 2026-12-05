@@ -143,7 +143,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
       - name: Preparar el proyecto Android
         working-directory: android-app
         env:
@@ -154,6 +153,9 @@ jobs:
           set -e
           sed -i "s#__APP_URL__#${APP_URL%/}#" www/index.html
           npm install --no-audit --no-fund
+          # El Android SDK ya viene instalado en las maquinas de GitHub: se aceptan las licencias y se usa ese.
+          echo "ANDROID HOME: ${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          yes | "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           npx cap add android
           npx cap sync android
           # Permiso de ubicacion (para registrar donde se hacen las visitas y entregas).
