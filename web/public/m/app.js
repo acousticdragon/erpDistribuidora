@@ -18,10 +18,33 @@ function askC(o) {
   });
 }
 async function api(method, path, body, key) {
-  let r; try { r = await fetch('/api' + path, { method, headers: { 'Content-Type': 'application/json', 'X-App': 'movil', ...(key ? { 'Idempotency-Key': key } : {}), ...(tok() ? { Authorization: 'Bearer ' + tok() } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) }); } catch { throw { net: true, message: 'Sin conexión' }; }
+  let r; try { r = await fetch('/api' + path, { method, headers: { 'Content-Type': 'application/json', 'X-App': 'movil', ...(key ? { 'Idempotency-Key': key } : {}), ...(tok() ? { Authorization: 'Bearer ' + tok() } : {}) }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout ? AbortSignal.timeout(25000) : undefined }); } catch { wake(); throw { net: true, message: 'Sin conexión' }; }
+  if (r.status === 502 || r.status === 503 || r.status === 504) { wake(); throw { net: true, message: 'Sin conexión' }; } // el servidor gratuito está despertando
+  W.up = true; W.last = Date.now();
   const t = await r.text(); let d = null; try { d = t ? JSON.parse(t) : null; } catch { /* no json */ }
   if (!r.ok) { if (r.status === 401 && path !== '/auth/login') { try { localStorage.removeItem('erp.token'); } catch { /* */ } S.me = null; render(); } const m = d && d.message; throw { status: r.status, message: Array.isArray(m) ? m.join('. ') : m || 'Error ' + r.status }; }
   return d;
+}
+
+// ---------- conexión: el servidor gratuito se "duerme" y tarda ~1 minuto en despertar. La app se puede usar con lo guardado y una barra muestra el avance hasta que conecta ----------
+const W = { up: false, running: false, t0: 0, last: 0 }; const wk = document.createElement('div'); wk.id = 'wk'; document.body.appendChild(wk);
+const pingOnce = async () => { try { const r = await fetch('/api/health', { cache: 'no-store', signal: AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined }); const ok = r.ok && (r.headers.get('content-type') || '').includes('json'); if (ok) { W.up = true; W.last = Date.now(); } return ok; } catch { return false; } };
+function wkPaint(pct, txt, show) { document.documentElement.classList.toggle('wk-on', !!show); wk.style.display = show ? 'block' : 'none'; if (show) wk.innerHTML = `<span>${txt}</span><i style="width:${pct}%"></i>`; }
+function wake() {
+  if (W.running) return; W.running = true; W.up = false; W.t0 = Date.now(); let shown = false;
+  const tick = setInterval(() => { const el = Date.now() - W.t0; if (el > 1500) { shown = true; wkPaint(Math.min(95, el / 600), 'Conectando con el sistema… podés usar la app mientras tanto', true); } }, 500);
+  const loop = async () => {
+    if (!navigator.onLine) { clearInterval(tick); W.running = false; wkPaint(0, '', false); return; }
+    if (await pingOnce()) { clearInterval(tick); W.running = false; if (shown) { wkPaint(100, 'Conectado ✔', true); setTimeout(() => wkPaint(0, '', false), 900); } reconnect(); return; }
+    setTimeout(loop, 3000);
+  }; loop();
+}
+const untilUp = (ms) => new Promise((res) => { const t0 = Date.now(); const f = () => { if (W.up || Date.now() - t0 > ms) return res(W.up); setTimeout(f, 400); }; f(); });
+// Al conectar: se verifica la sesión y se sincroniza todo en segundo plano (sin pisar un pedido o una pantalla abierta).
+async function reconnect() {
+  S.offline = false; if (!tok()) return;
+  try { const f = await api('GET', '/auth/me'); if (S.me && S.me.id === f.id) { S.me = f; ls.set('m.last', { tk: tk(), me: f }); } else if (!S.me) { boot(); return; } } catch (e) { if (e.net) { S.offline = true; return; } }
+  if (!S.order && !S.sheet) await refresh(false); else flush();
 }
 
 // ---------- ubicación: se pide en cada pedido/entrega (alta precisión, 1 sola lectura) ----------
@@ -72,8 +95,9 @@ const canNewCustomer = () => can('clientes.gestionar') && can('clientes.crear_mo
 const uk = (k) => 'm.u.' + (S.me ? S.me.id : '-') + '.' + k;
 const uget = (k, d) => ls.get(uk(k), d), uset = (k, v) => ls.set(uk(k), v);
 // La app se arma sola según lo que el rol de cada usuario permite.
-const MODS = () => [...(can('pedidos.tomar') ? [['PREVENTA', 'Pedidos']] : []), ...(can('logistica.repartir') ? [['REPARTO', 'Reparto']] : []), ...(can('clientes.ver') ? [['CLIENTES', 'Clientes']] : []), ...(can('productos.ver') ? [['PRODUCTOS', 'Precios']] : [])];
-function useLocal() { S.runs = { PREVENTA: uget('run.PREVENTA', null), REPARTO: uget('run.REPARTO', null) }; S.cat = uget('cat', null); S.cust = uget('cust', []); S.prod = uget('prod', []); S.pend = uget('pend', []); S.habit = null; S.order = null; S.sheet = null; S.q = ''; const ms = MODS().map((m) => m[0]); const t = uget('tab', null); S.tab = ms.includes(t) ? t : ms[0] || null; }
+const MODICON = { NUEVO: '➕', PREVENTA: '📝', REPARTO: '🚚', CLIENTES: '👥', PRODUCTOS: '🏷️' };
+const MODS = () => [...(can('pedidos.tomar') && can('ventas.crear') ? [['NUEVO', 'Nuevo pedido']] : []), ...(can('pedidos.tomar') ? [['PREVENTA', 'Ruta de pedidos']] : []), ...(can('logistica.repartir') ? [['REPARTO', 'Reparto']] : []), ...(can('clientes.ver') ? [['CLIENTES', 'Clientes']] : []), ...(can('productos.ver') ? [['PRODUCTOS', 'Precios']] : [])];
+function useLocal() { S.runs = { PREVENTA: uget('run.PREVENTA', null), REPARTO: uget('run.REPARTO', null) }; S.cat = uget('cat', null); S.cust = uget('cust', []); S.prod = uget('prod', []); S.pend = uget('pend', []); S.habit = null; S.order = null; S.sheet = null; S.q = ''; const ms = MODS().map((m) => m[0]); const t = uget('tab', null); S.tab = ms.length > 1 ? 'HOME' : ms[0] || null; }
 const roles = () => [...(can('pedidos.tomar') ? ['PREVENTA'] : []), ...(can('logistica.repartir') ? ['REPARTO'] : [])];
 
 async function loadRun(kind) {
@@ -99,8 +123,9 @@ async function boot() {
   if (!tok()) { S.me = null; return render(); }
   const last = ls.get('m.last', null);
   if (last && last.tk === tk()) { S.me = last.me; useLocal(); render(); }
-  let fresh = null;
-  try { fresh = await api('GET', '/auth/me'); } catch (e) { if (!e.net) { S.me = null; return render(); } }
+  let fresh = null; const wt = setTimeout(wake, 1500);
+  try { fresh = await api('GET', '/auth/me'); } catch (e) { if (!e.net) { S.me = null; clearTimeout(wt); return render(); } }
+  clearTimeout(wt);
   if (fresh) { const changed = !S.me || S.me.id !== fresh.id; S.me = fresh; ls.set('m.last', { tk: tk(), me: fresh }); rememberUser(fresh); if (changed) useLocal(); }
   if (!S.me) return render();
   S.offline = !fresh;
@@ -122,21 +147,21 @@ function render() {
   if (S.order) return orderView();
   if (!MODS().length) { app.innerHTML = head(S.me.fullName || S.me.username, '<button class="s z" data-a="logout">Salir</button>') + '<div class="c">Tu usuario todavía no tiene opciones habilitadas para el celular. Pedile al administrador que te habilite alguna.</div>'; bind(); return; }
   const kind = S.tab, run = S.runs[kind], pend = outbox().length;
-  let h = head(S.me.fullName || S.me.username, `${canNewCustomer() ? '<button class="s z" data-a="newc">+ Cliente</button>' : ''}<button class="s z" data-a="refresh">${S.loading ? '…' : '↻'}</button><button class="s z" data-a="logout">Salir</button>`);
-  if (MODS().length > 1) h += `<div class="tabs" style="flex-wrap:wrap">${MODS().map(([k, l]) => `<button class="${k === kind ? '' : 's'}" data-a="tab" data-k="${k}">${l}</button>`).join('')}</div>`;
+  let h = head(S.me.fullName || S.me.username, `${MODS().length > 1 && kind !== 'HOME' ? '<button class="s z" data-a="tab" data-k="HOME">‹ Inicio</button>' : ''}${canNewCustomer() ? '<button class="s z" data-a="newc">+ Cliente</button>' : ''}<button class="s z" data-a="refresh">${S.loading ? '…' : '↻'}</button><button class="s z" data-a="logout">Salir</button>`);
   if (S.offline) h += '<div class="c warn">Sin conexión: se muestra lo último guardado.</div>';
   if (pend) h += `<div class="c warn r"><span class="g">${pend} movimiento(s) sin enviar${outbox().some((i) => i.err) ? ' (alguno con error)' : ''}</span><button class="z" data-a="flush">Enviar</button></div>`;
   if (outbox().some((i) => i.err)) h += outbox().filter((i) => i.err).map((i) => `<div class="c bad">${esc(i.label)}: ${esc(i.err)}<div><button class="z d" data-a="drop" data-id="${i.id}">Descartar</button></div></div>`).join('');
-  if (kind === 'CLIENTES' || kind === 'PRODUCTOS') h += '<input id="q" placeholder="' + (kind === 'CLIENTES' ? 'Buscar cliente (nombre, código, CUIT)' : 'Buscar producto (nombre, código, barras)') + '" autocomplete="off"><div id="res"></div>';
+  if (kind === 'HOME') h += `<div class="grid">${MODS().map(([k, l]) => `<button class="tile hb" data-a="tab" data-k="${k}"><span class="ic">${MODICON[k]}</span><span class="tl">${l}</span></button>`).join('')}</div>`;
+  else if (kind === 'CLIENTES' || kind === 'PRODUCTOS' || kind === 'NUEVO') h += '<input id="q" placeholder="' + (kind === 'PRODUCTOS' ? 'Buscar producto (nombre, código, barras)' : kind === 'NUEVO' ? 'Buscar el cliente del pedido' : 'Buscar cliente (nombre, código, CUIT)') + '" autocomplete="off"><div id="res"></div>';
   else if (!run) h += `<div class="c m">No tenés ${kind === 'PREVENTA' ? 'ruta de pedidos' : 'reparto'} asignado para hoy.</div>`;
   else h += kind === 'PREVENTA' ? preventa(run) : reparto(run);
-  app.innerHTML = h; bind(); if (kind === 'CLIENTES' || kind === 'PRODUCTOS') bindList(kind);
+  app.innerHTML = h; bind(); if (kind === 'CLIENTES' || kind === 'PRODUCTOS' || kind === 'NUEVO') bindList(kind);
 }
 const head = (t, r = '') => `<header><b>${esc(t)}</b>${r}</header>`;
 function login() {
   const us = ls.get('m.users', []); app.innerHTML = head('ERP móvil') + `<div class="c">${us.length ? '<div class="m">Cuentas en este celular (tocá para elegir)</div><div class="r" style="flex-wrap:wrap;margin:6px 0">' + us.map((x) => `<button class="s z" data-u="${esc(x.u)}">${esc(x.n || x.u)}</button>`).join('') + '</div>' : ''}<label>Usuario</label><input id="u" autocomplete="username" autocapitalize="none"><label>Contraseña</label><input id="p" type="password" autocomplete="current-password"><div style="height:12px"></div><button data-a="login" style="width:100%">Entrar</button></div>`;
   app.querySelectorAll('[data-u]').forEach((b) => { b.onclick = () => { document.getElementById('u').value = b.dataset.u; document.getElementById('p').focus(); }; });
-  document.querySelector('[data-a=login]').onclick = async () => { try { const r = await api('POST', '/auth/login', { username: document.getElementById('u').value.trim(), password: document.getElementById('p').value }); localStorage.setItem('erp.token', r.token); await boot(); } catch (e) { toast(e.message, true); } };
+  document.querySelector('[data-a=login]').onclick = async () => { try { if (!(await pingOnce())) { toast('Conectando con el sistema… esperá un momento'); wake(); if (!(await untilUp(90000))) throw { message: 'El sistema no responde: revisá la señal e intentá de nuevo' }; } const r = await api('POST', '/auth/login', { username: document.getElementById('u').value.trim(), password: document.getElementById('p').value }); localStorage.setItem('erp.token', r.token); await boot(); } catch (e) { toast(e.message, true); } };
 }
 const pendingOf = (run, kind) => run.stops.filter((s) => s.status === 'PENDIENTE' && (kind === 'PREVENTA' || s.required));
 function nextBanner(run, kind) {
@@ -202,22 +227,69 @@ async function act(a, d) {
 }
 
 // ---------- tomar pedido ----------
+// Paso 1: lista de productos (siempre visible, con foto). Tocar uno pregunta la cantidad y vuelve a la lista. "Siguiente" abre el paso 2: revisar y corregir. Recién "Confirmar pedido" lo envía.
+const picCache = {}; let picIO = null;
+const byName = (a, b) => String(a.name).localeCompare(String(b.name), 'es');
+const picBox = (p) => `<div class="pic" data-code="${esc(p.code)}"><span>${esc((String(p.name || '?').trim()[0] || '?').toUpperCase())}</span></div>`;
+// Las fotos se guardan en web/public/m/fotos/CODIGO.jpg (el código del producto). Sin foto queda la inicial. Se piden recién cuando el cuadro aparece en pantalla.
+function wirePics(root) {
+  const load = (d) => { const code = d.dataset.code; if (!code || picCache[code] === 'no') return; const im = new Image(); im.alt = ''; im.onload = () => { picCache[code] = 'ok'; d.textContent = ''; d.appendChild(im); }; im.onerror = () => { picCache[code] = 'no'; }; im.src = '/m/fotos/' + encodeURIComponent(code) + '.jpg'; };
+  if (picIO) picIO.disconnect();
+  picIO = 'IntersectionObserver' in window ? new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { picIO.unobserve(e.target); load(e.target); } }), { rootMargin: '300px' }) : null;
+  (root || app).querySelectorAll('.pic[data-code]').forEach((d) => { if (picIO) picIO.observe(d); else load(d); });
+}
+function startOrder(customerId) {
+  const c = S.cat && S.cat.customers.find((x) => x.id === customerId); if (!c) return toast('Ese cliente no está en este celular: actualizá con ↻', true);
+  S.order = { stop: { customerId: c.id, customer: c.name }, lines: [], q: '', step: 'pick' }; render();
+}
+// Pregunta la cantidad de un producto (cuadro grande, con + y −). Devuelve el texto de la cantidad o null si cancela.
+function askQty(p, price, cur) {
+  return new Promise((res) => {
+    const w = !!p.soldByWeight; const d = document.createElement('div'); d.className = 'cf';
+    d.innerHTML = `<div class="cfb" role="dialog"><div class="r">${picBox(p)}<div class="g"><div class="t" style="font-size:19px">${esc(p.name)}</div><div class="m">${money(price)}${w ? ' por kg' : ' cada uno'}</div></div></div><label>${w ? '¿Cuántos kg?' : '¿Cuántas unidades?'}</label><div class="r"><button class="s qb" data-q="-">−</button><input id="qq" inputmode="${w ? 'decimal' : 'numeric'}" value="${esc(cur || '1')}" style="text-align:center;font-size:26px;font-weight:700"><button class="s qb" data-q="+">+</button></div><div class="big" id="qt" style="font-size:26px;min-height:40px"></div><div class="r" style="margin-top:8px"><button class="s g" data-v="0">Cancelar</button><button class="g" data-v="1">Agregar</button></div></div>`;
+    const inp = d.querySelector('#qq'), tot = d.querySelector('#qt');
+    const val = () => { const v = inp.value.replace(',', '.'); return w ? v.replace(/[^0-9.]/g, '') : v.replace(/[^0-9]/g, ''); };
+    const upd = () => { const n = Number(val() || 0); tot.textContent = n > 0 ? 'Total ' + money(n * price) : ''; };
+    inp.oninput = () => { inp.value = val(); upd(); }; upd();
+    d.querySelectorAll('[data-q]').forEach((b) => { b.onclick = () => { const n = Number(val() || 0); const st = w ? 0.5 : 1; inp.value = String(Math.max(0, +(n + (b.dataset.q === '+' ? st : -st)).toFixed(3))); upd(); }; });
+    d.querySelectorAll('[data-v]').forEach((b) => { b.onclick = () => { const v = val(); if (b.dataset.v === '1' && !(Number(v) > 0)) { tot.textContent = 'Escribí una cantidad mayor a 0'; return; } d.remove(); res(b.dataset.v === '1' ? v : null); }; });
+    document.body.appendChild(d); wirePics(d); inp.focus(); inp.select();
+  });
+}
 function orderView() {
-  const o = S.order, cat = S.cat, c = cat.customers.find((x) => x.id === o.stop.customerId) || { id: o.stop.customerId };
-  const q = o.q.trim().toLowerCase(); const found = q ? cat.products.filter((p) => p.name.toLowerCase().includes(q) || String(p.code).toLowerCase().includes(q) || p.barcode === o.q.trim()).slice(0, 12) : [];
+  const o = S.order, cat = S.cat; o.step = o.step || 'pick';
+  const c = cat.customers.find((x) => x.id === o.stop.customerId) || { id: o.stop.customerId };
   const total = o.lines.reduce((t, l) => t + Number(l.qty || 0) * l.price, 0);
-  app.innerHTML = head('Pedido: ' + esc(o.stop.customer), '<button class="s z" data-o="back">Volver</button>') + `<input id="q" placeholder="Buscar producto o código" value="${esc(o.q)}" autocomplete="off">`
-    + found.map((p) => `<button class="s" style="width:100%;text-align:left;margin-top:6px" data-o="add" data-id="${p.id}">${esc(p.name)} <span class="m">${money(priceFor(c, p))}${p.soldByWeight ? '/kg' : ''}</span></button>`).join('')
-    + o.lines.map((l, i) => `<div class="c"><div class="t">${esc(l.name)}</div><div class="r" style="margin-top:6px"><button class="s z" data-o="minus" data-i="${i}">−</button><input inputmode="decimal" value="${esc(l.qty)}" data-o="qty" data-i="${i}" style="text-align:center"><button class="s z" data-o="plus" data-i="${i}">+</button><b style="min-width:84px;text-align:right">${money(Number(l.qty || 0) * l.price)}</b></div><button class="d z" style="margin-top:6px" data-o="del" data-i="${i}">Quitar</button></div>`).join('')
-    + `<div class="bar"><div class="r"><div class="g"><div class="m">${o.lines.length} producto(s)</div><div class="t" style="font-size:20px">${money(total)}</div></div><button data-o="save" ${o.lines.length && o.lines.every((l) => Number(l.qty) > 0) ? '' : 'disabled'} style="min-width:160px">Guardar pedido</button></div></div>`;
-  const qi = document.getElementById('q'); qi.oninput = () => { o.q = qi.value; const pos = qi.selectionStart; orderView(); const n = document.getElementById('q'); n.focus(); n.setSelectionRange(pos, pos); };
+  const prodOf = (l) => cat.products.find((x) => x.id === l.productId) || { code: '', name: l.name };
+  const okAll = o.lines.length > 0 && o.lines.every((l) => Number(l.qty) > 0);
+  if (o.step === 'review') {
+    app.innerHTML = head('Revisá el pedido', '<button class="s z" data-o="more">‹ Productos</button>') + `<div class="c"><div class="m">Cliente</div><div class="t" style="font-size:19px">${esc(o.stop.customer)}</div></div>`
+      + (o.lines.length ? o.lines.map((l, i) => `<div class="c"><div class="r">${picBox(prodOf(l))}<div class="g"><div class="t">${esc(l.name)}</div><div class="m">${money(l.price)}${l.byWeight ? ' por kg' : ' cada uno'}</div></div><button class="d z" data-o="del" data-i="${i}">Quitar</button></div><div class="r" style="margin-top:10px"><button class="s qb" data-o="minus" data-i="${i}">−</button><input inputmode="${l.byWeight ? 'decimal' : 'numeric'}" value="${esc(l.qty)}" data-o="qty" data-i="${i}" style="text-align:center;font-size:20px;font-weight:700"><button class="s qb" data-o="plus" data-i="${i}">+</button><b style="min-width:96px;text-align:right">${money(Number(l.qty || 0) * l.price)}</b></div></div>`).join('') : '<div class="c m">No hay productos. Volvé a la lista para agregar.</div>')
+      + `<button class="s" style="width:100%" data-o="more">+ Agregar más productos</button><div class="bar"><div class="r"><div class="g"><div class="m">${o.lines.length} producto(s)</div><div class="t" style="font-size:22px">${money(total)}</div></div><button data-o="save" ${okAll ? '' : 'disabled'} style="min-width:170px">Confirmar pedido</button></div></div>`;
+  } else {
+    const q = norm(o.q).trim(); let list = cat.products.slice().sort(byName);
+    if (q) list = list.filter((p) => norm(p.name + ' ' + p.code).includes(q) || (p.barcode && String(p.barcode) === o.q.trim()));
+    const tile = (p) => { const l = o.lines.find((x) => x.productId === p.id); return `<button class="tile pt" data-o="pick" data-id="${p.id}">${l ? `<span class="bdg">${esc(l.qty)}${p.soldByWeight ? ' kg' : ''}</span>` : ''}${picBox(p)}<div class="pn">${esc(p.name)}</div><div class="pp">${money(priceFor(c, p))}${p.soldByWeight ? '/kg' : ''}</div></button>`; };
+    app.innerHTML = head(o.stop.customer, '<button class="s z" data-o="back">‹ Salir</button>') + `<input id="q" placeholder="Buscar producto…" value="${esc(o.q)}" autocomplete="off">`
+      + (list.length ? `<div class="grid">${list.slice(0, 200).map(tile).join('')}</div>${list.length > 200 ? '<div class="m" style="text-align:center">Escribí para acotar la lista</div>' : ''}` : '<div class="c m">No hay productos con ese nombre.</div>')
+      + `<div class="bar"><div class="r"><div class="g"><div class="m">${o.lines.length} producto(s)</div><div class="t" style="font-size:22px">${money(total)}</div></div><button data-o="next" ${o.lines.length ? '' : 'disabled'} style="min-width:170px">Siguiente</button></div></div>`;
+    const qi = document.getElementById('q'); qi.oninput = () => { o.q = qi.value; const pos = qi.selectionStart; orderView(); const n = document.getElementById('q'); n.focus(); n.setSelectionRange(pos, pos); };
+  }
+  wirePics();
   app.querySelectorAll('[data-o]').forEach((el) => { const a = el.dataset.o, i = +el.dataset.i;
-    if (a === 'qty') { el.oninput = () => { o.lines[i].qty = el.value.replace(',', '.'); }; el.onchange = () => orderView(); return; }
+    if (a === 'qty') { el.oninput = () => { const v = el.value.replace(',', '.'); o.lines[i].qty = o.lines[i].byWeight ? v.replace(/[^0-9.]/g, '') : v.replace(/[^0-9]/g, ''); }; el.onchange = () => orderView(); return; }
     el.onclick = async () => {
       if (a === 'back') { if (!o.lines.length || await askC({ title: 'Descartar este pedido', danger: true, big: `${o.lines.length} producto(s)`, note: 'Se pierde lo que cargaste.', confirm: 'Sí, descartar' })) { S.order = null; render(); } }
-      else if (a === 'add') { const p = cat.products.find((x) => x.id === el.dataset.id); const ex = o.lines.find((l) => l.productId === p.id); if (ex && !p.soldByWeight) ex.qty = String(Number(ex.qty) + 1); else o.lines.push({ productId: p.id, name: p.name, qty: '1', price: priceFor(c, p), byWeight: p.soldByWeight }); o.q = ''; orderView(); }
-      else if (a === 'plus') { o.lines[i].qty = String(Number(o.lines[i].qty || 0) + 1); orderView(); }
-      else if (a === 'minus') { o.lines[i].qty = String(Math.max(0, Number(o.lines[i].qty || 0) - 1)); orderView(); }
+      else if (a === 'pick') {
+        const p = cat.products.find((x) => x.id === el.dataset.id); const ex = o.lines.find((l) => l.productId === p.id);
+        const qty = await askQty(p, priceFor(c, p), ex && ex.qty); if (qty == null) return;
+        if (ex) ex.qty = qty; else o.lines.push({ productId: p.id, name: p.name, qty, price: priceFor(c, p), byWeight: p.soldByWeight });
+        const y = window.scrollY; o.q = ''; orderView(); window.scrollTo(0, y); toast(`${p.name}: ${qty}${p.soldByWeight ? ' kg' : ''} agregado`);
+      }
+      else if (a === 'next') { o.step = 'review'; orderView(); window.scrollTo(0, 0); }
+      else if (a === 'more') { o.step = 'pick'; orderView(); window.scrollTo(0, 0); }
+      else if (a === 'plus') { o.lines[i].qty = String(+(Number(o.lines[i].qty || 0) + (o.lines[i].byWeight ? 0.5 : 1)).toFixed(3)); orderView(); }
+      else if (a === 'minus') { o.lines[i].qty = String(Math.max(0, +(Number(o.lines[i].qty || 0) - (o.lines[i].byWeight ? 0.5 : 1)).toFixed(3))); orderView(); }
       else if (a === 'del') { o.lines.splice(i, 1); orderView(); }
       else if (a === 'save') saveOrder();
     }; });
@@ -241,6 +313,11 @@ async function saveOrder() {
 const norm = (s) => String(s == null ? '' : s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 function listRows(kind, q) {
   const n = norm(q).trim();
+  if (kind === 'NUEVO') {
+    const cs = (S.cat && S.cat.customers) || []; const all = n ? cs.filter((c) => norm(c.name + ' ' + c.code).includes(n)) : cs; const rows = all.slice().sort(byName).slice(0, 40);
+    if (!rows.length) return '<div class="c m">' + (cs.length ? 'Sin resultados.' : 'Todavía no hay clientes en este celular: conectate una vez y tocá ↻ para descargarlos.') + '</div>';
+    return rows.map((c) => `<button class="tile cl" data-n="${c.id}"><span class="t" style="font-size:18px">${esc(c.name)}</span><span class="m">${esc(c.code)} · ${esc(c.address || 'Sin dirección')}</span></button>`).join('') + (all.length > 40 ? '<div class="m" style="text-align:center;margin-top:8px">Mostrando 40: escribí para acotar</div>' : '');
+  }
   if (kind === 'CLIENTES') {
     const all = n ? S.cust.filter((c) => norm(c.name + ' ' + c.code + ' ' + (c.cuit || '')).includes(n)) : S.cust; const rows = all.slice(0, 40);
     if (!rows.length) return '<div class="c m">' + (S.cust.length ? 'Sin resultados.' : 'Todavía no hay clientes guardados en este celular: conectate una vez para descargarlos.') + '</div>';
@@ -252,7 +329,7 @@ function listRows(kind, q) {
 }
 function bindList(kind) {
   const q = document.getElementById('q'), res = document.getElementById('res'); if (!q) return; q.value = S.q;
-  const paint = () => { res.innerHTML = listRows(kind, S.q); res.querySelectorAll('[data-c]').forEach((el) => { el.onclick = () => { S.sheet = { type: 'cust', c: S.cust.find((x) => x.id === el.dataset.c) }; render(); }; }); };
+  const paint = () => { res.innerHTML = listRows(kind, S.q); res.querySelectorAll('[data-c]').forEach((el) => { el.onclick = () => { S.sheet = { type: 'cust', c: S.cust.find((x) => x.id === el.dataset.c) }; render(); }; }); res.querySelectorAll('[data-n]').forEach((el) => { el.onclick = () => startOrder(el.dataset.n); }); };
   q.oninput = () => { S.q = q.value; paint(); }; paint();
 }
 function custSheet() {
@@ -347,8 +424,8 @@ async function pollRev() {
   try { const r = await api('GET', '/sync/rev'); const changed = lastRev !== null && r.rev !== lastRev; lastRev = r.rev; if (changed) { await flush(); await Promise.all([...roles().map(loadRun), loadCustomers(), loadProducts()]); uset('rev', r.rev); if (!S.order && !S.sheet && !mapObj) render(); } } catch { /* sin señal */ }
 }
 setInterval(pollRev, 60000);
-window.addEventListener('online', () => { flush().then(() => { render(); pollRev(); }); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && S.me && !S.order && !S.sheet && !mapObj) { flush().then(() => { render(); pollRev(); }); } });
+window.addEventListener('online', () => { wake(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (Date.now() - W.last > 4 * 60000) wake(); if (S.me && !S.order && !S.sheet && !mapObj) { flush().then(() => { render(); pollRev(); }); } });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/m/sw.js', { scope: '/m/' }).catch(() => {});
 boot().then(schedulePing);
 })();

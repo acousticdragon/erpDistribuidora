@@ -1,0 +1,8 @@
+Fotos de los productos para la app del celular.
+
+Guardá cada foto con el CODIGO del producto como nombre y extension .jpg
+Ejemplo: el producto con codigo P1 -> P1.jpg   |   codigo YER-01 -> YER-01.jpg
+
+- Conviene que sean cuadradas o apaisadas (4:3) y livianas (menos de 150 KB).
+- Si un producto no tiene foto, la app muestra la inicial de su nombre.
+- Despues de agregar fotos: commit y push con GitHub Desktop y esperar que Render termine de publicar.
