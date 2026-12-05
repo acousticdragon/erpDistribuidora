@@ -1,12 +1,20 @@
 # Se ejecuta solo en GitHub cada vez que subis cambios (push) o abris un pull request.
-# Compila el sistema, corre las pruebas y arma el lanzador de Windows. Si algo falla, GitHub te marca la X roja.
+# Compila y prueba el sistema y arma dos descargas: el paquete de Windows (carpeta lista para usar) y la app de Android (.apk).
+# Para bajarlos: pestaña Actions > la corrida > "Artifacts" (abajo). Si subis una etiqueta "v1.0" tambien quedan en Releases.
 name: Compilar y probar
 
 on:
   push:
     branches: [main, master]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:   # tambien se puede correr a mano desde la pestana Actions
+
+permissions:
+  contents: read
+
+env:
+  NODE_WINDOWS: v20.18.1   # version de Node que se incluye dentro del paquete de Windows
 
 jobs:
   sistema:
@@ -25,6 +33,12 @@ jobs:
         run: |
           npm --prefix backend ci
           npm --prefix web ci
+          # Si el package-lock se generó en Windows puede faltar la pieza de Linux de vite/rollup: se reinstala solo en GitHub.
+          if [ ! -d web/node_modules/@rollup/rollup-linux-x64-gnu ]; then
+            echo "Falta la pieza de Linux de rollup: reinstalando la web sin el lock"
+            rm -rf web/node_modules web/package-lock.json
+            npm --prefix web install
+          fi
       - name: Compilar (pantallas web + servidor)
         run: npm run build
       - name: Probar
@@ -47,23 +61,119 @@ jobs:
       - name: Construir la imagen
         run: docker build -t erp-distribuidora .
 
-  lanzador:
-    name: Armar el lanzador de Windows (.exe)
+  windows:
+    name: Paquete de Windows (carpeta lista para usar)
+    needs: sistema
     runs-on: ubuntu-latest
+    permissions:
+      contents: write   # para publicar en Releases
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.21'
-      - name: Compilar para Windows
+          go-version: '1.22'
+      - name: Compilar el sistema
+        run: |
+          npm --prefix backend ci
+          npm --prefix web ci
+          if [ ! -d web/node_modules/@rollup/rollup-linux-x64-gnu ]; then
+            rm -rf web/node_modules web/package-lock.json
+            npm --prefix web install
+          fi
+          npm run build
+      - name: Compilar el lanzador (.exe)
         working-directory: launcher
         env:
           GOOS: windows
           GOARCH: amd64
           CGO_ENABLED: '0'
         run: go build -ldflags "-s -w -H=windowsgui" -o ../ERP-Lanzador.exe .
+      - name: Armar la carpeta
+        run: |
+          set -e
+          D="ERP-Distribuidora-Windows"
+          mkdir -p "$D/app/backend" "$D/app/web" "$D/runtime"
+          cp ERP-Lanzador.exe "$D/"
+          cp -r backend/dist backend/drizzle backend/package.json backend/package-lock.json "$D/app/backend/"
+          if [ -d backend/src ]; then cp -r backend/src "$D/app/backend/src"; fi
+          cp -r web/dist "$D/app/web/dist"
+          # Dependencias de produccion: son todas JavaScript puro (sin piezas nativas), sirven igual en Windows.
+          npm --prefix "$D/app/backend" ci --omit=dev
+          # Node.js para Windows (el sistema no necesita instalar nada en la PC).
+          curl -fsSL -o "$D/runtime/node.exe" "https://nodejs.org/dist/${NODE_WINDOWS}/win-x64/node.exe"
+          test "$(stat -c%s "$D/runtime/node.exe")" -gt 20000000
+          printf 'ERP Distribuidora\r\n\r\n1. Descomprimi esta carpeta completa (no solo el .exe), por ejemplo en C:\\ERP.\r\n2. Abri ERP-Lanzador.exe. La primera vez crea el usuario admin con clave admin: cambiala apenas entres.\r\n3. Para entrar desde otras PC o celulares de la misma red usa las direcciones que muestra el programa.\r\n\r\nTus datos quedan en la carpeta "datos". Para actualizar: reemplaza todo menos la carpeta "datos".\r\n' > "$D/LEEME.txt"
+      - name: Verificar que la carpeta quedo completa
+        run: |
+          D="ERP-Distribuidora-Windows"
+          for f in ERP-Lanzador.exe runtime/node.exe app/backend/dist/main.js app/backend/dist/db/seed-cli.js app/web/dist/index.html app/backend/node_modules/@nestjs/core/package.json; do
+            test -f "$D/$f" || { echo "FALTA $f"; exit 1; }
+          done
+          du -sh "$D"
       - uses: actions/upload-artifact@v4
         with:
-          name: ERP-Lanzador
-          path: ERP-Lanzador.exe
+          name: ERP-Windows
+          path: ERP-Distribuidora-Windows
           retention-days: 30
+      - name: Comprimir para la publicacion
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: zip -qr ERP-Distribuidora-Windows.zip ERP-Distribuidora-Windows
+      - name: Publicar en Releases
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ERP-Distribuidora-Windows.zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  android:
+    name: App de Android (.apk)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # para publicar en Releases
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Preparar el proyecto Android
+        working-directory: android-app
+        env:
+          # Direccion del servidor para que la app ya la traiga cargada. Se define en GitHub:
+          # Settings > Secrets and variables > Actions > Variables > APP_URL (ej. https://mi-erp.onrender.com). Si no esta, la app la pregunta.
+          APP_URL: ${{ vars.APP_URL }}
+        run: |
+          set -e
+          sed -i "s#__APP_URL__#${APP_URL%/}#" www/index.html
+          npm install --no-audit --no-fund
+          npx cap add android
+          npx cap sync android
+          # Permiso de ubicacion (para registrar donde se hacen las visitas y entregas).
+          M=android/app/src/main/AndroidManifest.xml
+          sed -i 's#</manifest>#    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n</manifest>#' "$M"
+          grep -q ACCESS_FINE_LOCATION "$M"
+      - name: Compilar el APK
+        working-directory: android-app/android
+        run: ./gradlew --no-daemon assembleDebug
+      - name: Ordenar el archivo
+        run: cp android-app/android/app/build/outputs/apk/debug/app-debug.apk ERP-Distribuidora.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ERP-Android
+          path: ERP-Distribuidora.apk
+          retention-days: 30
+      - name: Publicar en Releases
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ERP-Distribuidora.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

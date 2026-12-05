@@ -9,6 +9,14 @@ const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + 
 const tok = () => { try { return localStorage.getItem('erp.token'); } catch { return null; } };
 let toastT; const toast = (m, bad) => { tEl.textContent = m; tEl.style.display = 'block'; tEl.style.borderColor = bad ? 'var(--bad)' : 'var(--line)'; clearTimeout(toastT); toastT = setTimeout(() => { tEl.style.display = 'none'; }, bad ? 6000 : 2500); };
 
+// Confirmación en pantalla (reemplaza al cartel feo del navegador): muestra la cifra importante y pide un toque explícito.
+function askC(o) {
+  return new Promise((res) => {
+    const d = document.createElement('div'); d.className = 'cf';
+    d.innerHTML = `<div class="cfb ${o.danger ? 'dg' : ''}" role="alertdialog"><div class="t" style="font-size:19px">${esc(o.title)}</div>${o.big ? `<div class="big">${esc(o.big)}</div>` : ''}${(o.lines || []).map(([k, v]) => `<div class="r ln"><span class="g m">${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}${o.note ? `<p class="m" style="margin:10px 0 0">${esc(o.note)}</p>` : ''}<div class="r" style="margin-top:16px"><button class="s g" data-v="0">Volver</button><button class="g ${o.danger ? 'dd' : ''}" data-v="1">${esc(o.confirm || 'Confirmar')}</button></div></div>`;
+    d.querySelectorAll('button').forEach((b) => { b.onclick = () => { d.remove(); res(b.dataset.v === '1'); }; }); document.body.appendChild(d);
+  });
+}
 async function api(method, path, body, key) {
   let r; try { r = await fetch('/api' + path, { method, headers: { 'Content-Type': 'application/json', 'X-App': 'movil', ...(key ? { 'Idempotency-Key': key } : {}), ...(tok() ? { Authorization: 'Bearer ' + tok() } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) }); } catch { throw { net: true, message: 'Sin conexión' }; }
   const t = await r.text(); let d = null; try { d = t ? JSON.parse(t) : null; } catch { /* no json */ }
@@ -24,7 +32,7 @@ function locate(high, ms) {
 }
 async function mustLocate(what) {
   toast('Tomando tu ubicación…'); const g = await locate(true, 10000); if (g) return g;
-  if (!confirm(`No pude obtener tu ubicación (activá el GPS y el permiso de ubicación).\n¿${what} igual, sin ubicación?`)) throw { message: 'Cancelado: activá la ubicación e intentá de nuevo' };
+  if (!(await askC({ title: 'No pude tomar tu ubicación', note: 'Activá el GPS y el permiso de ubicación del navegador y probá de nuevo. Si seguís sin ubicación, el registro queda sin dato de dónde se hizo.', confirm: `${what} igual`, danger: true }))) throw { message: 'Cancelado: activá la ubicación e intentá de nuevo' };
   return null;
 }
 
@@ -169,10 +177,10 @@ async function act(a, d) {
     if (a === 'logout') { try { localStorage.removeItem('erp.token'); } catch { /* */ } S.me = null; return render(); }
     if (a === 'tab') { S.tab = d.k; S.q = ''; uset('tab', d.k); return render(); }
     if (a === 'flush') { await flush(); return render(); }
-    if (a === 'drop') { ls.set('m.out', rawOut().filter((i) => i.id !== d.id)); return render(); }
+    if (a === 'drop') { if (!(await askC({ title: 'Descartar este pendiente', danger: true, note: 'No se va a enviar nunca: se pierde lo que cargaste.', confirm: 'Sí, descartar' }))) return; ls.set('m.out', rawOut().filter((i) => i.id !== d.id)); return render(); }
     if (a === 'map') return showMap(run);
     if (a === 'start') { const g = await mustLocate('Iniciar'); await api('POST', `/runs/${run.id}/start`, g || {}); await loadRun(kind); schedulePing(); return render(); }
-    if (a === 'close') { const left = run.stops.filter((x) => x.status === 'PENDIENTE' || x.status === 'NO_ENTREGADA').map((x) => x.customer); if (!confirm(left.length ? `Quedan pendientes (no se visitaron / no se entregaron):\n\n${left.join('\n')}\n\n¿Cerrar igual?` : '¿Terminar y cerrar?')) return; const g = await locate(false, 5000); await api('POST', `/runs/${run.id}/close`, g || {}); toast('Cerrado'); await loadRun(kind); return render(); }
+    if (a === 'close') { const left = run.stops.filter((x) => x.status === 'PENDIENTE' || x.status === 'NO_ENTREGADA').map((x) => x.customer); if (!(await askC({ title: left.length ? 'Cerrar con pendientes' : 'Terminar y cerrar', danger: left.length > 0, big: left.length ? `${left.length} sin resolver` : undefined, lines: left.slice(0, 6).map((x) => ['Pendiente', x]), note: left.length ? 'Estos negocios quedan marcados como no visitados / no entregados.' : 'Después de cerrar no podés cargar más en esta ruta.', confirm: 'Cerrar' }))) return; const g = await locate(false, 5000); await api('POST', `/runs/${run.id}/close`, g || {}); toast('Cerrado'); await loadRun(kind); return render(); }
     if (a === 'order') { const s = run.stops[+d.i]; if (!S.cat) await loadCatalog(); if (!S.cat) throw { message: 'No hay catálogo en este celular: conectate una vez para descargarlo' }; S.order = { stop: s, lines: [], q: '' }; return render(); }
     if (a === 'newc') { S.sheet = { type: 'customer' }; return render(); }
     if (a === 'visit') { S.sheet = { type: 'visit', stop: run.stops[+d.i] }; return render(); }
@@ -187,7 +195,7 @@ async function act(a, d) {
     if (a === 'sugg') {
       const r = await api('POST', `/runs/${run.id}/suggest-reorder`); if (!r.suggestion) return toast(r.reason || 'Ya está bien ordenado');
       const sg = (await api('GET', '/suggestions'))[0]; if (!sg) return toast('Ya está bien ordenado');
-      const ok = confirm(`Un orden distinto ahorra unos ${sg.payload.savedKm} km. ¿Lo aplico?`); await api('POST', `/suggestions/${sg.id}/decide`, { accept: ok }); if (ok) await loadRun(kind); return render();
+      const ok = await askC({ title: 'Hay un orden más corto', big: `~${sg.payload.savedKm} km menos`, note: '¿Aplicar el nuevo orden de visitas?', confirm: 'Aplicar' }); await api('POST', `/suggestions/${sg.id}/decide`, { accept: ok }); if (ok) await loadRun(kind); return render();
     }
     if (a === 'addp') { const p = S.pend[+d.i]; await api('POST', `/runs/${run.id}/stops`, { saleId: p.id }); toast('Sumado a tu reparto'); await loadRun(kind); return render(); }
   } catch (e) { toast(e.message || 'Error', true); }
@@ -206,7 +214,7 @@ function orderView() {
   app.querySelectorAll('[data-o]').forEach((el) => { const a = el.dataset.o, i = +el.dataset.i;
     if (a === 'qty') { el.oninput = () => { o.lines[i].qty = el.value.replace(',', '.'); }; el.onchange = () => orderView(); return; }
     el.onclick = async () => {
-      if (a === 'back') { if (!o.lines.length || confirm('¿Descartar este pedido?')) { S.order = null; render(); } }
+      if (a === 'back') { if (!o.lines.length || await askC({ title: 'Descartar este pedido', danger: true, big: `${o.lines.length} producto(s)`, note: 'Se pierde lo que cargaste.', confirm: 'Sí, descartar' })) { S.order = null; render(); } }
       else if (a === 'add') { const p = cat.products.find((x) => x.id === el.dataset.id); const ex = o.lines.find((l) => l.productId === p.id); if (ex && !p.soldByWeight) ex.qty = String(Number(ex.qty) + 1); else o.lines.push({ productId: p.id, name: p.name, qty: '1', price: priceFor(c, p), byWeight: p.soldByWeight }); o.q = ''; orderView(); }
       else if (a === 'plus') { o.lines[i].qty = String(Number(o.lines[i].qty || 0) + 1); orderView(); }
       else if (a === 'minus') { o.lines[i].qty = String(Math.max(0, Number(o.lines[i].qty || 0) - 1)); orderView(); }
@@ -218,7 +226,9 @@ let saving = false;
 async function saveOrder() {
   if (saving) return; saving = true; const o = S.order, cat = S.cat;
   try {
-    const g = await mustLocate('Guardar el pedido'); const total = o.lines.reduce((t, l) => t + Number(l.qty) * l.price, 0);
+    const total = o.lines.reduce((t, l) => t + Number(l.qty) * l.price, 0);
+    if (!(await askC({ title: 'Guardar este pedido', big: money(total), lines: [['Negocio', o.stop.customer], ['Productos', String(o.lines.length)], ['Entrega', 'mañana']], confirm: 'Guardar pedido' }))) return;
+    const g = await mustLocate('Guardar el pedido');
     const payload = { pointOfSaleId: cat.pointsOfSale[0] && cat.pointsOfSale[0].id, customerId: o.stop.customerId, paymentTerm: 'CUENTA_CORRIENTE', origin: 'PREVENTA', clientCreatedAt: new Date().toISOString(), lines: o.lines.map((l) => ({ productId: l.productId, quantity: l.qty, unitPrice: String(l.price) })), geo: g || undefined };
     if (!payload.pointOfSaleId) throw { message: 'Tu usuario no tiene punto de venta asignado' };
     const sent = await send('SALE', payload, `${o.stop.customer} · ${money(total)}`);
@@ -254,6 +264,7 @@ function custSheet() {
     const amt = document.getElementById('amt').value.replace(',', '.'); if (!(Number(amt) > 0)) return toast('Escribí el importe', true);
     el.disabled = true;
     try {
+      if (!(await askC({ title: 'Registrar este cobro', big: money(amt), lines: [['Cliente', c.name], ['Medio', document.getElementById('mth').selectedOptions[0].text]], confirm: 'Registrar cobro' }))) { el.disabled = false; return; }
       const sent = await send('HTTP', { method: 'POST', path: '/payments', body: { customerId: c.id, amount: amt, method: document.getElementById('mth').value } }, `Cobro ${money(amt)} · ${c.name}`); S.sheet = null;
       toast(sent ? 'Cobro registrado ✔' : 'Guardado sin señal: se envía solo al volver'); render(); if (sent) loadCustomers().then(render);
     } catch (e) { toast(e.message || 'Error', true); el.disabled = false; }
@@ -267,6 +278,7 @@ function customerSheet() {
     const v = (id) => document.getElementById(id).value.trim(); const name = v('cn'); if (name.length < 2) return toast('Escribí el nombre del negocio', true);
     el.disabled = true;
     try {
+      if (!(await askC({ title: 'Crear este cliente', lines: [['Negocio', name], ['Dirección', v('ca') || '—'], ['CUIT', v('cc') || 'Provisorio']], note: 'Queda en tu cartera. El código lo asigna el sistema.', confirm: 'Crear cliente' }))) { el.disabled = false; return; }
       const g = await mustLocate('Guardar el cliente'); const body = { tradeName: name, ...(v('ca') ? { address: v('ca') } : {}), ...(v('cp') ? { phone: v('cp') } : {}), ...(v('cc') ? { cuit: v('cc') } : {}), ...(g ? { lat: g.lat, lng: g.lng } : {}) };
       const sent = await send('HTTP', { method: 'POST', path: '/customers', body }, `Cliente nuevo: ${name}`); S.sheet = null;
       toast(sent ? 'Cliente creado ✔ (quedó en tu cartera)' : 'Guardado sin señal: se crea y recibe su código al sincronizar'); render(); if (sent) { loadCatalog(); loadCustomers().then(render); }
@@ -288,6 +300,8 @@ function sheet() {
     el.disabled = true;
     try {
       const note = document.getElementById('nt').value.trim() || undefined;
+      const amt0 = sh.type === 'visit' ? '' : document.getElementById('amt').value.replace(',', '.');
+      if (!(await askC(sh.type === 'visit' ? { title: 'Guardar la visita', lines: [['Negocio', s.customer], ['Resultado', document.getElementById('res').selectedOptions[0].text]], confirm: 'Guardar visita' } : { title: a === 'del' ? 'Confirmar la entrega' : 'Marcar como NO entregado', danger: a !== 'del', big: Number(amt0) > 0 ? 'Cobro ' + money(amt0) : undefined, lines: [['Negocio', s.customer]], note: a === 'del' ? undefined : 'Queda pendiente para otra visita.', confirm: a === 'del' ? 'Sí, entregado' : 'No se entregó' }))) { el.disabled = false; return; }
       if (sh.type === 'visit') { const g = await mustLocate('Guardar la visita'); await send('VSTOP', { stopId: s.id, result: document.getElementById('res').value, note, ...(g || {}) }, `${s.customer} · visita`); s.status = document.getElementById('res').value; }
       else {
         const g = await mustLocate(a === 'del' ? 'Registrar la entrega' : 'Registrar'); const amt = document.getElementById('amt').value.replace(',', '.'); const collect = Number(amt) > 0 ? amt : undefined;

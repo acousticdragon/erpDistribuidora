@@ -1,0 +1,11 @@
+{
+  "name": "erp-android",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Envoltorio Android de la app movil del ERP (GitHub lo compila solo, no hace falta Android Studio)",
+  "dependencies": {
+    "@capacitor/android": "6.2.0",
+    "@capacitor/cli": "6.2.0",
+    "@capacitor/core": "6.2.0"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "appId": "ar.erp.distribuidora",
+  "appName": "ERP Distribuidora",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https",
+    "cleartext": true,
+    "allowNavigation": ["*"]
+  }
+}

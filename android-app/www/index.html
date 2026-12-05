@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="es-AR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#050807"><title>ERP Distribuidora</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:#050807;color:#eaf1ee;font:16px/1.4 system-ui,sans-serif}
+main{max-width:420px;margin:0 auto;padding:max(32px,env(safe-area-inset-top)) 18px 32px}
+h1{font-size:24px;margin:24px 0 6px}p{color:#93a39f;margin:0 0 18px}
+label{display:block;margin:12px 0 6px;color:#93a39f;font-size:14px;font-weight:600}
+input,button{font:inherit;width:100%;min-height:52px;border-radius:12px;padding:13px;border:1px solid #2f3b38;background:#0b100f;color:#eaf1ee}
+input:focus{outline:2px solid #3ddc97}
+button{margin-top:16px;background:#3ddc97;color:#00170d;border:0;font-weight:750}
+.e{color:#ff7b72;margin-top:12px;min-height:20px}
+</style></head><body><main>
+<h1>ERP Distribuidora</h1>
+<p>Escribí la dirección del sistema una sola vez. Te la da quien administra el sistema.</p>
+<label for="u">Dirección del sistema</label>
+<input id="u" inputmode="url" autocapitalize="none" autocorrect="off" placeholder="mi-erp.onrender.com o 192.168.0.10:3000">
+<button id="go">Entrar</button>
+<div class="e" id="e"></div>
+<script>
+// "__APP_URL__" lo reemplaza GitHub al compilar si se definio la variable APP_URL; si no, queda vacio y se pregunta.
+var DEF = '__APP_URL__'; if (DEF.indexOf('__') === 0) DEF = '';
+function get() { try { return localStorage.getItem('erp.server') || ''; } catch (e) { return ''; } }
+function put(v) { try { localStorage.setItem('erp.server', v); } catch (e) { /* sin almacenamiento */ } }
+function norm(v) {
+  v = (v || '').trim().replace(/\/+$/, ''); if (!v) return '';
+  if (!/^https?:\/\//i.test(v)) v = (/^(localhost|\d{1,3}(\.\d{1,3}){3})(:\d+)?$/i.test(v) || /:\d+$/.test(v) ? 'http://' : 'https://') + v;
+  return v;
+}
+function open(v) { location.replace(v + '/m/'); }
+var i = document.getElementById('u'), e = document.getElementById('e');
+var saved = get() || norm(DEF);
+if (saved && location.search.indexOf('cambiar') < 0) { open(saved); } else { i.value = saved; }
+document.getElementById('go').onclick = function () {
+  var v = norm(i.value); if (!v) { e.textContent = 'Escribí la dirección.'; return; }
+  e.textContent = 'Conectando…';
+  fetch(v + '/api/health', { mode: 'cors' }).then(function (r) { return r.ok; }, function () { return false; }).then(function (ok) {
+    if (!ok && !confirm('No pude comunicarme con esa dirección ahora (¿sin señal?). ¿Guardarla igual?')) { e.textContent = 'Revisá la dirección y la conexión.'; return; }
+    put(v); open(v);
+  });
+};
+</script></main></body></html>
