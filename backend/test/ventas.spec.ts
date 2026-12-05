@@ -151,7 +151,7 @@ describe('Logística', () => {
     const sg = ok(await chofer('POST', `/runs/${r2.id}/suggest-reorder`)); expect(sg.suggestion).toBeTruthy(); expect(sg.savedKm).toBeGreaterThan(0);
     expect(ok(await chofer('POST', `/runs/${r2.id}/suggest-reorder`)).existing).toBe(true);
     ok(await chofer('POST', `/suggestions/${sg.suggestion.id}/decide`, { accept: true }));
-    const full = ok(await chofer('GET', `/runs/${r2.id}`)); expect(full.stops.filter((s: any) => s.saleId).map((s: any) => s.customer)).toEqual(['Kiosco 1', 'Kiosco 2', 'Kiosco 0']);
+    const full = ok(await chofer('GET', `/runs/${r2.id}`)); expect(full.stops.filter((s: any) => s.saleId).map((s: any) => s.customer)).toEqual(['Kiosco 1', 'Kiosco 2', 'Almacén 0', 'Kiosco 0']);
     expect(ok(await chofer('POST', `/suggestions/${sg.suggestion.id}/decide`, { accept: false })).duplicate).toBe(true);
   });
   it('plan de visitas del preventista según su ritmo de compra', async () => {
