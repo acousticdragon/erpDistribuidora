@@ -53,10 +53,16 @@ function locate(high, ms) {
   return new Promise((res) => { if (!geoOk()) return res(null); let done = false; const end = (v) => { if (!done) { done = true; res(v); } }; setTimeout(() => end(null), ms + 1500);
     navigator.geolocation.getCurrentPosition((p) => end({ lat: p.coords.latitude.toFixed(6), lng: p.coords.longitude.toFixed(6), accuracy: String(Math.round(p.coords.accuracy)) }), () => end(null), { enableHighAccuracy: high, timeout: ms, maximumAge: high ? 0 : 120000 }); });
 }
-async function mustLocate(what) {
-  toast('Tomando tu ubicación…'); const g = await locate(true, 10000); if (g) return g;
-  if (!(await askC({ title: 'No pude tomar tu ubicación', note: 'Activá el GPS y el permiso de ubicación del navegador y probá de nuevo. Si seguís sin ubicación, el registro queda sin dato de dónde se hizo.', confirm: `${what} igual`, danger: true }))) throw { message: 'Cancelado: activá la ubicación e intentá de nuevo' };
-  return null;
+// La ubicación NUNCA bloquea: se intenta con GPS (5 s) y luego con la ubicación aproximada (3 s). Si no hay, el pedido/entrega se guarda igual, sin ese dato.
+let lastGeo = null;
+async function getGeo() {
+  if (lastGeo && Date.now() - lastGeo.t < 120000) return lastGeo.g;
+  let g = await locate(true, 5000); if (!g) g = await locate(false, 3000);
+  if (g) lastGeo = { g, t: Date.now() }; return g;
+}
+async function mustLocate() {
+  const g = await getGeo(); if (!g) toast('Sin ubicación (GPS apagado o sin permiso): se guarda igual');
+  return g;
 }
 
 // ---------- bandeja de salida (sin señal) ----------
@@ -206,7 +212,7 @@ async function act(a, d) {
     if (a === 'map') return showMap(run);
     if (a === 'start') { const g = await mustLocate('Iniciar'); await api('POST', `/runs/${run.id}/start`, g || {}); await loadRun(kind); schedulePing(); return render(); }
     if (a === 'close') { const left = run.stops.filter((x) => x.status === 'PENDIENTE' || x.status === 'NO_ENTREGADA').map((x) => x.customer); if (!(await askC({ title: left.length ? 'Cerrar con pendientes' : 'Terminar y cerrar', danger: left.length > 0, big: left.length ? `${left.length} sin resolver` : undefined, lines: left.slice(0, 6).map((x) => ['Pendiente', x]), note: left.length ? 'Estos negocios quedan marcados como no visitados / no entregados.' : 'Después de cerrar no podés cargar más en esta ruta.', confirm: 'Cerrar' }))) return; const g = await locate(false, 5000); await api('POST', `/runs/${run.id}/close`, g || {}); toast('Cerrado'); await loadRun(kind); return render(); }
-    if (a === 'order') { const s = run.stops[+d.i]; if (!S.cat) await loadCatalog(); if (!S.cat) throw { message: 'No hay catálogo en este celular: conectate una vez para descargarlo' }; S.order = { stop: s, lines: [], q: '' }; return render(); }
+    if (a === 'order') { getGeo(); const s = run.stops[+d.i]; if (!S.cat) await loadCatalog(); if (!S.cat) throw { message: 'No hay catálogo en este celular: conectate una vez para descargarlo' }; S.order = { stop: s, lines: [], q: '' }; return render(); }
     if (a === 'newc') { S.sheet = { type: 'customer' }; return render(); }
     if (a === 'visit') { S.sheet = { type: 'visit', stop: run.stops[+d.i] }; return render(); }
     if (a === 'stop') { S.sheet = { type: 'stop', stop: run.stops[+d.i] }; return render(); }
@@ -240,7 +246,7 @@ function wirePics(root) {
 }
 function startOrder(customerId) {
   const c = S.cat && S.cat.customers.find((x) => x.id === customerId); if (!c) return toast('Ese cliente no está en este celular: actualizá con ↻', true);
-  S.order = { stop: { customerId: c.id, customer: c.name }, lines: [], q: '', step: 'pick' }; render();
+  S.order = { stop: { customerId: c.id, customer: c.name }, lines: [], q: '', step: 'pick' }; getGeo(); render(); // getGeo: va tomando la ubicación mientras se arma el pedido
 }
 // Pregunta la cantidad de un producto (cuadro grande, con + y −). Devuelve el texto de la cantidad o null si cancela.
 function askQty(p, price, cur) {
@@ -392,22 +398,32 @@ function sheet() {
 
 // ---------- mapa: se carga recién al abrirlo (Leaflet desde internet), así la pantalla normal no gasta ----------
 let leafletP;
-function loadLeaflet() {
+const LEAF = ['https://unpkg.com/leaflet@1.9.4/dist/', 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/', 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/'];
+function loadLeaflet() { // se prueba con 3 servidores por si uno no responde
   if (window.L) return Promise.resolve();
-  return leafletP || (leafletP = new Promise((res, rej) => {
-    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'; document.head.appendChild(l);
-    const s = document.createElement('script'); s.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'; s.onload = res; s.onerror = () => { leafletP = null; rej({ message: 'El mapa necesita conexión a internet' }); }; document.head.appendChild(s);
-  }));
+  return leafletP || (leafletP = (async () => {
+    for (const b of LEAF) {
+      try { await new Promise((res, rej) => { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = b + 'leaflet.css'; document.head.appendChild(l); const s = document.createElement('script'); s.src = b + 'leaflet.js'; s.onload = res; s.onerror = () => { s.remove(); l.remove(); rej(); }; document.head.appendChild(s); }); if (window.L) return; } catch { /* siguiente servidor */ }
+    }
+    leafletP = null; throw { message: 'El mapa necesita conexión a internet' };
+  })());
 }
 async function showMap(run) {
-  await loadLeaflet(); const pts = run.stops.filter((s) => s.lat && s.lng);
-  app.innerHTML = head('Mapa · ' + esc(run.route), '<button class="s z" data-m="x">Volver</button>') + '<div id="map" style="height:70vh;border-radius:12px;border:1px solid var(--line)"></div><p class="m">Tocá un punto para ver el cliente y "Cómo llegar".</p>';
+  app.innerHTML = head('Mapa · ' + esc(run.route), '<button class="s z" data-m="x">Volver</button>') + '<div id="map" class="m" style="height:70vh;border-radius:12px;border:1px solid var(--line);background:#16201d;display:grid;place-items:center;text-align:center;padding:16px">Cargando el mapa…</div><p class="m" id="mn">Tocá un punto para ver el cliente y "Cómo llegar".</p>';
   document.querySelector('[data-m=x]').onclick = () => { mapObj && mapObj.remove(); mapObj = null; render(); };
-  const L = window.L, m = (mapObj = L.map('map', { zoomControl: true, attributionControl: true })); L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(m);
+  const box = document.getElementById('map');
+  try { await loadLeaflet(); } catch (e) { box.textContent = e.message + '. Volvé a intentarlo cuando tengas señal.'; return; }
+  if (!document.getElementById('map')) return; box.textContent = ''; box.style.display = 'block'; box.style.padding = '0';
+  const pts = run.stops.filter((s) => s.lat && s.lng);
+  const L = window.L, m = (mapObj = L.map('map', { zoomControl: true, attributionControl: true }));
+  let terr = 0; const tl = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap', referrerPolicy: 'origin' }).addTo(m);
+  tl.on('tileerror', () => { if (++terr === 6) { const n = document.getElementById('mn'); if (n) n.textContent = 'No se están cargando las imágenes del mapa: revisá la señal. Los puntos de los clientes se ven igual.'; } });
   const col = (s) => (s.status === 'ENTREGADA' || s.status === 'PEDIDO' ? '#34d399' : s.status === 'NO_ENTREGADA' || s.status === 'CERRADO' ? '#f87171' : s.hasOrder ? '#34d399' : '#fbbf24');
   const b = []; pts.forEach((s, i) => { const ll = [Number(s.lat), Number(s.lng)]; b.push(ll); L.circleMarker(ll, { radius: 11, color: '#000', weight: 2, fillColor: col(s), fillOpacity: 0.95 }).addTo(m).bindPopup(`<b>${i + 1}. ${esc(s.customer)}</b><br>${esc(s.address || '')}<br><a href="https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lng}" target="_blank" rel="noreferrer">Cómo llegar</a>`); });
-  const me = await locate(false, 6000); if (me) { const ll = [Number(me.lat), Number(me.lng)]; b.push(ll); L.circleMarker(ll, { radius: 8, color: '#fff', weight: 3, fillColor: '#2563eb', fillOpacity: 1 }).addTo(m).bindPopup('Estoy acá'); }
   if (b.length) m.fitBounds(b, { padding: [30, 30], maxZoom: 16 }); else m.setView([-34.6, -58.4], 11);
+  const sin = run.stops.length - pts.length; const n0 = document.getElementById('mn'); if (n0 && sin > 0) n0.textContent = `${sin} cliente(s) de esta ruta no tienen ubicación cargada y no aparecen en el mapa. Tocá un punto para ver el cliente y "Cómo llegar".`;
+  setTimeout(() => m.invalidateSize(), 200);
+  getGeo().then((me) => { if (!me || mapObj !== m) return; const ll = [Number(me.lat), Number(me.lng)]; L.circleMarker(ll, { radius: 8, color: '#fff', weight: 3, fillColor: '#2563eb', fillOpacity: 1 }).addTo(m).bindPopup('Estoy acá'); if (!b.length) m.setView(ll, 15); });
 }
 let mapObj = null;
 
