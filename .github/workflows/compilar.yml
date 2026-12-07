@@ -146,9 +146,9 @@ jobs:
       - name: Preparar el proyecto Android
         working-directory: android-app
         env:
-          # Direccion del servidor para que la app ya la traiga cargada. Se define en GitHub:
-          # Settings > Secrets and variables > Actions > Variables > APP_URL (ej. https://mi-erp.onrender.com). Si no esta, la app la pregunta.
-          APP_URL: ${{ vars.APP_URL }}
+          # Direccion del servidor: la app ya la trae cargada (por defecto la de Render). Para cambiarla, se define en GitHub:
+          # Settings > Secrets and variables > Actions > Variables > APP_URL (ej. https://mi-erp.onrender.com). Si la variable no existe, se usa la de Render de arriba.
+          APP_URL: ${{ vars.APP_URL || 'https://erp-distribuidora-itub.onrender.com' }}
         run: |
           set -e
           sed -i "s#__APP_URL__#${APP_URL%/}#" www/index.html

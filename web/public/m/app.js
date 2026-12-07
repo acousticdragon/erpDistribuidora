@@ -94,7 +94,7 @@ async function send(kind, payload, label) {
 }
 
 // ---------- estado ----------
-const S = { me: null, view: 'home', tab: null, runs: {}, cat: null, order: null, sheet: null, loading: false, share: ls.get('m.share', true), pend: [], offline: false, habit: null, cust: [], prod: [], q: '' };
+const S = { alts: {}, pick: {}, me: null, view: 'home', tab: null, runs: {}, cat: null, order: null, sheet: null, loading: false, share: ls.get('m.share', true), pend: [], offline: false, habit: null, cust: [], prod: [], q: '' };
 const can = (p) => S.me && S.me.permissions.includes(p);
 const canNewCustomer = () => can('clientes.gestionar') && can('clientes.crear_movil');
 // Todo lo que baja del servidor se guarda en el celular separado por usuario: al cambiar de cuenta se usa lo guardado de esa cuenta, sin volver a descargar.
@@ -108,10 +108,12 @@ const roles = () => [...(can('pedidos.tomar') ? ['PREVENTA'] : []), ...(can('log
 
 async function loadRun(kind) {
   try {
-    const rs = (await api('GET', `/runs?date=${today()}&mine=1`)).filter((r) => r.kind === kind); const cur = rs.find((r) => r.status !== 'CERRADA') || rs[0];
+    const rs = (await api('GET', `/runs?date=${today()}&mine=1`)).filter((r) => r.kind === kind); const abiertas = rs.filter((r) => r.status !== 'CERRADA');
+    S.alts[kind] = abiertas.length > 1 ? abiertas.map((r) => ({ id: r.id, route: r.route })) : []; // varios repartos el mismo día: se elige cuál mirar
+    const cur = abiertas.find((r) => r.id === S.pick[kind]) || abiertas[0] || rs[0];
+    if (kind === 'REPARTO') { S.pend = await api('GET', '/pending-deliveries').catch(() => uget('pend', [])); uset('pend', S.pend); } // los pedidos por entregar se ven aunque todavía no haya reparto armado
     if (!cur) { S.runs[kind] = null; uset('run.' + kind, null); return; }
     const full = await api('GET', '/runs/' + cur.id); if (kind === 'REPARTO') full.stops = full.stops.filter((x) => x.saleId); S.runs[kind] = full; uset('run.' + kind, full); S.offline = false;
-    if (kind === 'REPARTO') { S.pend = await api('GET', '/pending-deliveries').catch(() => uget('pend', [])); uset('pend', S.pend); }
     if (kind === 'PREVENTA' && full.status !== 'CERRADA') { const h = await api('GET', `/runs/${full.id}/habit-order`).catch(() => null); S.habit = h && h.changed ? h : null; }
   } catch (e) { if (e.net) { S.runs[kind] = uget('run.' + kind, null); S.offline = true; } else toast(e.message, true); }
 }
@@ -157,9 +159,9 @@ function render() {
   if (S.offline) h += '<div class="c warn">Sin conexión: se muestra lo último guardado.</div>';
   if (pend) h += `<div class="c warn r"><span class="g">${pend} movimiento(s) sin enviar${outbox().some((i) => i.err) ? ' (alguno con error)' : ''}</span><button class="z" data-a="flush">Enviar</button></div>`;
   if (outbox().some((i) => i.err)) h += outbox().filter((i) => i.err).map((i) => `<div class="c bad">${esc(i.label)}: ${esc(i.err)}<div><button class="z d" data-a="drop" data-id="${i.id}">Descartar</button></div></div>`).join('');
-  if (kind === 'HOME') h += `<div class="grid">${MODS().map(([k, l]) => `<button class="tile hb" data-a="tab" data-k="${k}"><span class="ic">${MODICON[k]}</span><span class="tl">${l}</span></button>`).join('')}</div>`;
+  if (kind === 'HOME') h += `<div class="grid">${MODS().map(([k, l]) => `<button class="tile hb" data-a="tab" data-k="${k}"><span class="ic">${MODICON[k]}</span><span class="tl">${l}</span>${k === 'REPARTO' && S.pend.length ? `<span class="bdg">${S.pend.length}</span>` : ''}</button>`).join('')}</div>`;
   else if (kind === 'CLIENTES' || kind === 'PRODUCTOS' || kind === 'NUEVO') h += '<input id="q" placeholder="' + (kind === 'PRODUCTOS' ? 'Buscar producto (nombre, código, barras)' : kind === 'NUEVO' ? 'Buscar el cliente del pedido' : 'Buscar cliente (nombre, código, CUIT)') + '" autocomplete="off"><div id="res"></div>';
-  else if (!run) h += `<div class="c m">No tenés ${kind === 'PREVENTA' ? 'ruta de pedidos' : 'reparto'} asignado para hoy.</div>`;
+  else if (!run) h += `<div class="c m">No tenés ${kind === 'PREVENTA' ? 'ruta de pedidos' : 'reparto'} asignado para hoy.</div>` + (kind === 'REPARTO' ? pendCard(false) : '');
   else h += kind === 'PREVENTA' ? preventa(run) : reparto(run);
   app.innerHTML = h; bind(); if (kind === 'CLIENTES' || kind === 'PRODUCTOS' || kind === 'NUEVO') bindList(kind);
 }
@@ -169,6 +171,7 @@ function login() {
   app.querySelectorAll('[data-u]').forEach((b) => { b.onclick = () => { document.getElementById('u').value = b.dataset.u; document.getElementById('p').focus(); }; });
   document.querySelector('[data-a=login]').onclick = async () => { try { if (!(await pingOnce())) { toast('Conectando con el sistema… esperá un momento'); wake(); if (!(await untilUp(90000))) throw { message: 'El sistema no responde: revisá la señal e intentá de nuevo' }; } const r = await api('POST', '/auth/login', { username: document.getElementById('u').value.trim(), password: document.getElementById('p').value }); localStorage.setItem('erp.token', r.token); await boot(); } catch (e) { toast(e.message, true); } };
 }
+const pendCard = (canAdd) => !S.pend.length ? '' : `<div class="c"><div class="t">Pedidos por entregar (${S.pend.length})</div>${canAdd ? '' : '<div class="m">Todavía no tenés un reparto armado: el administrador los va a asignar a una ruta.</div>'}${S.pend.map((p, i) => `<div class="r" style="margin-top:8px"><div class="g"><b>${esc(p.customer)}</b><div class="m">#${p.number} · ${money(p.total)}${p.seller ? ' · levantó ' + esc(p.seller) : ''}${p.retry ? ' · no se pudo entregar antes' : ''}</div></div>${canAdd ? `<button class="z s" data-a="addp" data-i="${i}">Sumar</button>` : ''}</div>`).join('')}</div>`;
 const pendingOf = (run, kind) => run.stops.filter((s) => s.status === 'PENDIENTE' && (kind === 'PREVENTA' || s.required));
 function nextBanner(run, kind) {
   if (run.status === 'CERRADA') return '';
@@ -183,11 +186,12 @@ function nextBanner(run, kind) {
 }
 const orderBtns = (run, s, i) => (s.status === 'PENDIENTE' && run.status !== 'CERRADA' ? `<div class="r" style="margin-top:8px"><button class="s z" data-a="up" data-i="${i}">↑ Subir</button><button class="s z" data-a="down" data-i="${i}">↓ Bajar</button><button class="s z" data-a="first" data-i="${i}">⤒ Ir primero</button></div>` : '');
 const progress = (run) => { const done = run.stops.filter((s) => s.status !== 'PENDIENTE').length; return `${done} / ${run.stops.length}`; };
+const runPicker = (kind, run) => (S.alts[kind] || []).length > 1 ? `<div class="c"><div class="m">Tenés ${S.alts[kind].length} jornadas hoy: tocá para cambiar</div><div class="r" style="flex-wrap:wrap;margin-top:6px">${S.alts[kind].map((x) => `<button class="s ${x.id === run.id ? '' : 'z'}" data-a="pickrun" data-id="${x.id}">${esc(x.route)}</button>`).join('')}</div></div>` : '';
 function runBar(run, kind) {
   const start = run.status === 'PLANIFICADA' ? `<button data-a="start" style="width:100%">${kind === 'PREVENTA' ? 'Iniciar mi jornada' : 'Iniciar reparto'}</button>` : '';
   const blocked = run.stops.some((s) => (kind === 'PREVENTA' || s.required) && s.status === 'PENDIENTE');
   const close = run.status === 'EN_CURSO' ? `<button data-a="close" ${blocked ? 'disabled' : ''} style="width:100%">${kind === 'PREVENTA' ? 'Terminar jornada' : 'Cerrar reparto'}</button>` : '';
-  return `<div class="c"><div class="r"><div class="g"><span class="t">${esc(run.route)}</span><div class="m">${run.status.replace('_', ' ').toLowerCase()} · ${progress(run)}</div></div><button class="s z" data-a="map">🗺 Mapa</button></div>${start || close ? '<div style="height:8px"></div>' + start + close : ''}${run.status === 'EN_CURSO' ? `<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:auto" data-a="share" ${S.share ? 'checked' : ''}> Compartir mi ubicación (cada 2 min)</label>` : ''}</div>`;
+  return runPicker(kind, run) + `<div class="c"><div class="r"><div class="g"><span class="t">${esc(run.route)}</span><div class="m">${run.status.replace('_', ' ').toLowerCase()} · ${progress(run)}</div></div><button class="s z" data-a="map">🗺 Mapa</button></div>${start || close ? '<div style="height:8px"></div>' + start + close : ''}${run.status === 'EN_CURSO' ? `<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:auto" data-a="share" ${S.share ? 'checked' : ''}> Compartir mi ubicación (cada 2 min)</label>` : ''}</div>`;
 }
 function preventa(run) {
   return runBar(run, 'PREVENTA') + nextBanner(run, 'PREVENTA') + run.stops.map((s, i) => `<div class="c"><div class="r"><div class="g"><span class="t">${i + 1}. ${esc(s.customer)}</span><div class="m">${esc(s.address || 'Sin dirección')}</div></div><span class="tag ${s.hasOrder ? 'ok' : ''}">${s.hasOrder ? 'con pedido' : 'sin pedido'}</span></div>${run.status === 'EN_CURSO' ? `<div class="r" style="margin-top:8px"><button class="g" data-a="order" data-i="${i}">${s.hasOrder ? 'Otro pedido' : 'Tomar pedido'}</button>${s.status === 'PENDIENTE' ? `<button class="s" data-a="visit" data-i="${i}">Sin pedido…</button>` : ''}</div>` : ''}${orderBtns(run, s, i)}</div>`).join('');
@@ -195,7 +199,7 @@ function preventa(run) {
 function reparto(run) {
   let h = runBar(run, 'REPARTO') + nextBanner(run, 'REPARTO');
   h += run.stops.map((s, i) => `<div class="c"><div class="r"><div class="g"><span class="t">${i + 1}. ${esc(s.customer)}</span><div class="m">${esc(s.address || 'Sin dirección')}</div><div class="m">Pedido #${s.saleNumber} · <b>${money(s.saleTotal)}</b>${s.paymentTerm === 'CUENTA_CORRIENTE' ? ' · cta. cte.' : ''}</div></div><span class="tag ${s.status === 'ENTREGADA' ? 'ok' : s.status === 'NO_ENTREGADA' ? 'bad' : ''}">${s.status === 'PENDIENTE' && !s.required ? 'para mañana' : s.status.replace('_', ' ').toLowerCase()}</span></div>${s.status === 'PENDIENTE' && run.status === 'EN_CURSO' ? `<div style="margin-top:8px"><button style="width:100%" data-a="stop" data-i="${i}">Resolver entrega</button></div>` : ''}${orderBtns(run, s, i)}</div>`).join('');
-  if (run.status !== 'CERRADA' && S.pend.length) h += `<div class="c"><div class="t">Pedidos pendientes de entrega (${S.pend.length})</div>${S.pend.map((p, i) => `<div class="r" style="margin-top:8px"><div class="g"><b>${esc(p.customer)}</b><div class="m">#${p.number} · ${money(p.total)}${p.retry ? ' · no se pudo entregar antes' : ''}</div></div><button class="z s" data-a="addp" data-i="${i}">Sumar</button></div>`).join('')}</div>`;
+  if (run.status !== 'CERRADA') h += pendCard(true);
   return h;
 }
 function bind() {
@@ -210,6 +214,7 @@ async function act(a, d) {
     if (a === 'flush') { await flush(); return render(); }
     if (a === 'drop') { if (!(await askC({ title: 'Descartar este pendiente', danger: true, note: 'No se va a enviar nunca: se pierde lo que cargaste.', confirm: 'Sí, descartar' }))) return; ls.set('m.out', rawOut().filter((i) => i.id !== d.id)); return render(); }
     if (a === 'map') return showMap(run);
+    if (a === 'pickrun') { S.pick[kind] = d.id; await loadRun(kind); return render(); }
     if (a === 'start') { const g = await mustLocate('Iniciar'); await api('POST', `/runs/${run.id}/start`, g || {}); await loadRun(kind); schedulePing(); return render(); }
     if (a === 'close') { const left = run.stops.filter((x) => x.status === 'PENDIENTE' || x.status === 'NO_ENTREGADA').map((x) => x.customer); if (!(await askC({ title: left.length ? 'Cerrar con pendientes' : 'Terminar y cerrar', danger: left.length > 0, big: left.length ? `${left.length} sin resolver` : undefined, lines: left.slice(0, 6).map((x) => ['Pendiente', x]), note: left.length ? 'Estos negocios quedan marcados como no visitados / no entregados.' : 'Después de cerrar no podés cargar más en esta ruta.', confirm: 'Cerrar' }))) return; const g = await locate(false, 5000); await api('POST', `/runs/${run.id}/close`, g || {}); toast('Cerrado'); await loadRun(kind); return render(); }
     if (a === 'order') { getGeo(); const s = run.stops[+d.i]; if (!S.cat) await loadCatalog(); if (!S.cat) throw { message: 'No hay catálogo en este celular: conectate una vez para descargarlo' }; S.order = { stop: s, lines: [], q: '' }; return render(); }

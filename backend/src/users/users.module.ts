@@ -8,6 +8,7 @@ import { AuditService } from '../audit/audit.service';
 import { Actor, CurrentActor, Requires } from '../common/context';
 
 class CreateUserDto {
+  @IsOptional() @IsArray() @IsUUID(undefined, { each: true }) driverIds?: string[];
   @IsString() @Length(3, 40) username!: string; @IsString() @Length(2, 80) fullName!: string;
   @IsString() @MinLength(10, { message: 'La contraseña debe tener al menos 10 caracteres' }) password!: string;
   @IsOptional() @IsEmail() email?: string;
@@ -15,6 +16,7 @@ class CreateUserDto {
   @IsOptional() @IsArray() @IsUUID(undefined, { each: true }) branchIds?: string[];
 }
 class UpdateUserDto {
+  @IsOptional() @IsArray() @IsUUID(undefined, { each: true }) driverIds?: string[];
   @IsOptional() @IsString() @Length(3, 40) username?: string;
   @IsOptional() @IsString() @Length(2, 80) fullName?: string; @IsOptional() @IsBoolean() active?: boolean;
   @IsOptional() @IsString() @MinLength(10) password?: string;
@@ -32,7 +34,7 @@ class UsersController {
     const ids = us.map((u) => u.id); if (!ids.length) return [];
     const ur = await this.db.select({ userId: userRoles.userId, roleId: roles.id, name: roles.name }).from(userRoles).innerJoin(roles, eq(roles.id, userRoles.roleId)).where(inArray(userRoles.userId, ids));
     const ub = await this.db.select().from(userBranches).where(inArray(userBranches.userId, ids));
-    return us.map((u) => ({ id: u.id, username: u.username, fullName: u.fullName, email: u.email, active: u.active, lastLoginAt: u.lastLoginAt, roles: ur.filter((r) => r.userId === u.id).map((r) => ({ id: r.roleId, name: r.name })), branchIds: ub.filter((b) => b.userId === u.id).map((b) => b.branchId) }));
+    return us.map((u) => ({ id: u.id, username: u.username, fullName: u.fullName, email: u.email, driverIds: u.driverIds ?? [], active: u.active, lastLoginAt: u.lastLoginAt, roles: ur.filter((r) => r.userId === u.id).map((r) => ({ id: r.roleId, name: r.name })), branchIds: ub.filter((b) => b.userId === u.id).map((b) => b.branchId) }));
   }
   @Get('roles') @Requires('usuarios.ver')
   async roleList(@CurrentActor() a: Actor) {
@@ -49,7 +51,7 @@ class UsersController {
     await this.checkRolesAndBranches(a, b.roleIds, b.branchIds ?? []);
     const hash = await bcrypt.hash(b.password, 12);
     return this.db.transaction(async (tx) => {
-      const [u] = await tx.insert(users).values({ companyId: a.companyId, username, fullName: b.fullName.trim(), email: b.email?.toLowerCase(), passwordHash: hash }).returning();
+      const [u] = await tx.insert(users).values({ companyId: a.companyId, username, fullName: b.fullName.trim(), email: b.email?.toLowerCase(), passwordHash: hash, driverIds: b.driverIds?.length ? [...new Set(b.driverIds)] : null }).returning();
       await tx.insert(userRoles).values(b.roleIds.map((roleId) => ({ userId: u.id, roleId })));
       if (b.branchIds?.length) await tx.insert(userBranches).values(b.branchIds.map((branchId) => ({ userId: u.id, branchId })));
       await this.audit.log(tx, a, { action: 'USUARIO_CREAR', entity: 'user', entityId: u.id, after: { username, roleIds: b.roleIds, branchIds: b.branchIds } });
@@ -63,6 +65,7 @@ class UsersController {
     if (b.roleIds) await this.checkRolesAndBranches(a, b.roleIds, b.branchIds ?? []);
     const set: Partial<typeof users.$inferInsert> = {};
     if (b.username && b.username.trim().toLowerCase() !== u.username) { const nuevo = b.username.trim().toLowerCase(); if (/\s/.test(nuevo)) throw new BadRequestException('El usuario no puede tener espacios'); const [ex] = await this.db.select({ id: users.id }).from(users).where(eq(users.username, nuevo)); if (ex) throw new ConflictException('Ese nombre de usuario ya existe'); set.username = nuevo; }
+    if (b.driverIds !== undefined) { const ids = [...new Set(b.driverIds)]; if (ids.length) { const f = await this.db.select({ id: users.id }).from(users).where(and(inArray(users.id, ids), eq(users.companyId, a.companyId))); if (f.length !== ids.length) throw new BadRequestException('Alguno de los choferes elegidos no existe'); } set.driverIds = ids.length ? ids : null; }
     if (b.fullName) set.fullName = b.fullName.trim(); if (b.active !== undefined) set.active = b.active; if (b.password) { set.passwordHash = await bcrypt.hash(b.password, 12); set.failedLogins = 0; set.lockedUntil = null; }
     await this.db.transaction(async (tx) => {
       if (Object.keys(set).length) await tx.update(users).set(set).where(eq(users.id, id));

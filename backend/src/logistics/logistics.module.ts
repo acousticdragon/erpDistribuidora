@@ -2,6 +2,7 @@ import { BadRequestException, Body, ConflictException, Controller, Delete, Forbi
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsNumberString, IsOptional, IsString, IsUUID, Length, Matches, Max, Min, ValidateNested } from 'class-validator';
 import { isNotNull, and, desc, eq, inArray, notInArray, sql } from 'drizzle-orm';
+import { routeCustomerIds } from '../common/portfolio';
 import { createHash } from 'crypto';
 import { DB, Db } from '../db/db';
 import { companies, customers, deliveryRoutes, deliveryRuns, fieldEvents, payments, routeCustomers, routeSuggestions, runSettlements, runStops, sales, users, visits } from '../db/schema';
@@ -158,12 +159,19 @@ export class LogisticsService {
     return mem.map((m) => ({ ...m, hasOrder: route.kind === 'REPARTO' ? (pend.get(m.id)?.length ?? 0) > 0 : !!taken.get(m.id), orders: route.kind === 'REPARTO' ? (pend.get(m.id)?.length ?? 0) : (taken.get(m.id)?.n ?? 0) }));
   }
   /** Pedidos confirmados que todavía no están en ninguna parada vigente (incluye los que no se pudieron entregar), para sumarlos a un reparto aunque no sean de la zona. */
+  /** Pedidos levantados que todavía no están en ningún reparto. El administrador ve todos; el chofer ve los de los preventistas que lo tienen asignado, los propios y los de clientes de sus rutas. */
   async pendingDeliveries(a: Actor) {
-    const rows = ((await this.db.execute(sql`select s.id, s.number, s.total::text as total, s.delivery_date as "deliveryDate", s.status, c.id as "customerId", c.trade_name as customer, c.address,
+    let scope = sql``;
+    if (!can(a, 'logistica.gestionar')) {
+      const ids = await routeCustomerIds(this.db, a);
+      scope = sql`and (s.created_by_id = ${a.id}::uuid or s.created_by_id in (select id from users where ${a.id}::uuid = any(driver_ids))${ids.length ? sql` or s.customer_id in (${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)})` : sql``})`;
+    }
+    const rows = ((await this.db.execute(sql`select s.id, s.number, s.total::text as total, s.delivery_date as "deliveryDate", s.status, s.origin, c.id as "customerId", c.trade_name as customer, c.address, u.full_name as seller,
       exists (select 1 from run_stops x where x.sale_id = s.id and x.status = 'NO_ENTREGADA') as retry
-      from sales s join customers c on c.id = s.customer_id
+      from sales s join customers c on c.id = s.customer_id left join users u on u.id = s.created_by_id
       where c.company_id = ${a.companyId}::uuid and s.status in ('CONFIRMADA','PREPARADA','DESPACHADA')
       and not exists (select 1 from run_stops y where y.sale_id = s.id and y.status in ('PENDIENTE','ENTREGADA','PARCIAL'))
+      ${scope}
       order by retry desc, s.delivery_date nulls last, s.created_at limit 200`)) as any).rows ?? [];
     return rows;
   }

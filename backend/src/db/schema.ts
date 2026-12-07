@@ -39,7 +39,7 @@ export const users = pgTable('users', {
   id: id(), companyId: uuid('company_id').notNull().references(() => companies.id),
   username: text('username').notNull().unique(), email: text('email').unique(), fullName: text('full_name').notNull(), passwordHash: text('password_hash').notNull(),
   active: boolean('active').notNull().default(true), failedLogins: integer('failed_logins').notNull().default(0), lockedUntil: timestamp('locked_until', { withTimezone: true }),
-  lastLoginAt: timestamp('last_login_at', { withTimezone: true }), phone: text('phone'), whatsapp: text('whatsapp'), resetHash: text('reset_hash'), resetExpires: timestamp('reset_expires', { withTimezone: true }), createdAt: createdAt(),
+  lastLoginAt: timestamp('last_login_at', { withTimezone: true }), driverId: uuid('driver_id'), driverIds: uuid('driver_ids').array(), /* preventista: choferes que entregan sus pedidos (driverId quedo sin uso) */ phone: text('phone'), whatsapp: text('whatsapp'), resetHash: text('reset_hash'), resetExpires: timestamp('reset_expires', { withTimezone: true }), createdAt: createdAt(),
 });
 export const roles = pgTable('roles', {
   id: id(), companyId: uuid('company_id').notNull().references(() => companies.id), name: text('name').notNull(), description: text('description'), isSystem: boolean('is_system').notNull().default(false),
