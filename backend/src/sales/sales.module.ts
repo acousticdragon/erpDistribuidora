@@ -1,9 +1,9 @@
 import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, HttpCode, Inject, Injectable, Module, NotFoundException, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsDateString, IsIn, IsNumberString, IsOptional, IsString, IsUUID, Length, ValidateNested } from 'class-validator';
-import { SQL, and, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsDateString, IsIn, IsNumberString, IsObject, IsOptional, IsString, IsUUID, Length, ValidateNested } from 'class-validator';
+import { SQL, and, desc, eq, gte, inArray, isNotNull, lte, sql } from 'drizzle-orm';
 import { DB, Db } from '../db/db';
-import { branches, cashMovements, companies, customers, pointsOfSale, products, saleLineLots, saleLines, sales, warehouses } from '../db/schema';
+import { branches, cashMovements, companies, customers, pointsOfSale, products, saleLineLots, saleLines, sales, users, warehouses } from '../db/schema';
 import { AuditService } from '../audit/audit.service';
 import { Actor, CurrentActor, Requires, can } from '../common/context';
 import { assertBranch, branchScope, NIL } from '../common/scope';
@@ -19,9 +19,10 @@ const TERMS = ['CONTADO', 'TRANSFERENCIA', 'DEBITO', 'CREDITO', 'CUENTA_CORRIENT
 const ORIGINS = ['ONLINE', 'OFFLINE', 'PREVENTA', 'PORTAL'];
 
 export class SaleLineDto { @IsUUID() productId!: string; @IsNumberString() quantity!: string; @IsOptional() @IsNumberString() unitPrice?: string; @IsOptional() @IsNumberString() discountPct?: string }
+const okGeo = (v: unknown, max: number) => { const n = Number(v); return v !== undefined && v !== null && v !== '' && Number.isFinite(n) && Math.abs(n) <= max ? n.toFixed(6) : undefined; };
 export class CreateSaleDto {
   @IsUUID() pointOfSaleId!: string; @IsUUID() customerId!: string; @IsIn(TERMS) paymentTerm!: string; @IsOptional() @IsString() @Length(8, 80) clientRequestId?: string;
-  @IsOptional() @IsString() @Length(0, 300) notes?: string; @IsOptional() @IsIn(ORIGINS) origin?: string; @IsOptional() @IsString() deviceId?: string; @IsOptional() @IsDateString() clientCreatedAt?: string; @IsOptional() @IsString() deliveryDate?: string;
+  @IsOptional() @IsObject() geo?: { lat?: string; lng?: string; accuracy?: string }; @IsOptional() @IsString() @Length(0, 300) notes?: string; @IsOptional() @IsIn(ORIGINS) origin?: string; @IsOptional() @IsString() deviceId?: string; @IsOptional() @IsDateString() clientCreatedAt?: string; @IsOptional() @IsString() deliveryDate?: string;
   @IsArray() @ArrayMinSize(1, { message: 'La venta necesita al menos un producto' }) @ArrayMaxSize(300) @ValidateNested({ each: true }) @Type(() => SaleLineDto) lines!: SaleLineDto[];
 }
 class DeliverLineDto { @IsUUID() lineId!: string; @IsNumberString() delivered!: string }
@@ -74,7 +75,7 @@ export class SalesService {
       return await this.db.transaction(async (tx) => {
         const [n] = await tx.update(pointsOfSale).set({ lastSaleNumber: sql`${pointsOfSale.lastSaleNumber} + 1` }).where(eq(pointsOfSale.id, pos.p.id)).returning({ n: pointsOfSale.lastSaleNumber });
         const immediate = !deferred; const [s] = await tx.insert(sales).values({ branchId: pos.p.branchId, pointOfSaleId: pos.p.id, cashRegisterId: session?.cashRegisterId, customerId: customer.id, number: n.n, clientRequestId: b.clientRequestId,
-          status: immediate ? 'COMPLETA' : 'CONFIRMADA', paymentTerm: b.paymentTerm, subtotal: money(subtotal), discount: money(discount), total: money(total), paid: immediate ? money(total) : '0', notes: b.notes, origin, deviceId: b.deviceId, clientCreatedAt: b.clientCreatedAt ? new Date(b.clientCreatedAt) : undefined, deliveryDate: b.deliveryDate, createdById: a.id }).returning();
+          status: immediate ? 'COMPLETA' : 'CONFIRMADA', paymentTerm: b.paymentTerm, subtotal: money(subtotal), discount: money(discount), total: money(total), paid: immediate ? money(total) : '0', notes: b.notes, origin, deviceId: b.deviceId, clientCreatedAt: b.clientCreatedAt ? new Date(b.clientCreatedAt) : undefined, deliveryDate: b.deliveryDate, geoLat: okGeo(b.geo?.lat, 90), geoLng: okGeo(b.geo?.lng, 180), createdById: a.id }).returning();
         for (const l of lines) {
           const [sl] = await tx.insert(saleLines).values({ saleId: s.id, productId: l.p.id, description: l.p.name, quantityRequested: qty3(l.q), quantityDelivered: immediate ? qty3(l.q) : null, unitPrice: price4(l.price), unitCost: l.p.cost, discount: money(l.disc), total: money(l.total) }).returning();
           const taken = await this.inv.consume(tx, this.u(a), { warehouseId: pos.p.warehouseId, productId: l.p.id, quantity: l.q.toString(), referenceType: 'sale', referenceId: s.id, allowNegative: force });
@@ -161,6 +162,15 @@ class SalesController {
     if (from) c.push(gte(sales.createdAt, new Date(`${from}T00:00:00-03:00`))); if (to) c.push(lte(sales.createdAt, new Date(`${to}T23:59:59.999-03:00`)));
     const rows = await this.db.select({ s: sales, customer: customers.tradeName }).from(sales).innerJoin(branches, eq(branches.id, sales.branchId)).innerJoin(customers, eq(customers.id, sales.customerId)).where(and(...c)).orderBy(desc(sales.createdAt)).limit(Math.min(Number(limit) || 100, 500));
     return rows.map((r) => ({ ...r.s, customer: r.customer }));
+  }
+  /** Pedidos del dia con el lugar donde se levantaron (para el mapa). Quien no ve todas las ventas, ve solo los suyos. */
+  @Get('map') @Requires('ventas.ver_propias')
+  async map(@CurrentActor() a: Actor, @Query('date') date?: string) {
+    const d = /^\d{4}-\d{2}-\d{2}$/.test(date ?? '') ? date! : todayAR(); const sc = branchScope(a);
+    const c: SQL[] = [eq(branches.companyId, a.companyId), gte(sales.createdAt, new Date(`${d}T00:00:00-03:00`)), lte(sales.createdAt, new Date(`${d}T23:59:59.999-03:00`)), isNotNull(sales.geoLat)];
+    if (sc) c.push(inArray(sales.branchId, sc.length ? sc : [NIL])); if (!can(a, 'ventas.ver')) c.push(eq(sales.createdById, a.id));
+    const rows = await this.db.select({ id: sales.id, number: sales.number, total: sales.total, status: sales.status, lat: sales.geoLat, lng: sales.geoLng, at: sales.createdAt, customer: customers.tradeName, seller: users.fullName }).from(sales).innerJoin(branches, eq(branches.id, sales.branchId)).innerJoin(customers, eq(customers.id, sales.customerId)).innerJoin(users, eq(users.id, sales.createdById)).where(and(...c)).orderBy(desc(sales.createdAt)).limit(300);
+    return rows.map((r) => ({ ...r, lat: Number(r.lat), lng: Number(r.lng) }));
   }
   @Get(':id') @Requires('ventas.ver_propias') get(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string) { return this.svc.get(a, id); }
   @Post(':id/status') @HttpCode(200) @Requires('logistica.gestionar')

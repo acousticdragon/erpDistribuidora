@@ -150,7 +150,7 @@ export const sales = pgTable('sales', {
   paymentTerm: text('payment_term').notNull().default('CONTADO'), subtotal: money('subtotal').notNull(), discount: money('discount').notNull().default('0'), total: money('total').notNull(),
   paid: money('paid').notNull().default('0'), notes: text('notes'), origin: text('origin').notNull().default('ONLINE'), deviceId: text('device_id'), clientCreatedAt: timestamp('client_created_at', { withTimezone: true }),
   deliveryDate: text('delivery_date'), fiscalStatus: text('fiscal_status').notNull().default('SIN_FACTURAR'), // SIN_FACTURAR | FACTURADA_PARCIAL | FACTURADA_MANUAL | FACTURADA_ARCA
-  cancelReason: text('cancel_reason'), createdById: uuid('created_by_id').notNull().references(() => users.id), createdAt: createdAt(),
+  geoLat: numeric('geo_lat', { precision: 9, scale: 6 }), geoLng: numeric('geo_lng', { precision: 9, scale: 6 }), /* donde se levanto el pedido */ cancelReason: text('cancel_reason'), createdById: uuid('created_by_id').notNull().references(() => users.id), createdAt: createdAt(),
 }, (t) => [uniqueIndex('sales_pos_number').on(t.pointOfSaleId, t.number), index('sales_customer').on(t.customerId, t.createdAt), index('sales_created').on(t.createdAt)]);
 export const saleLines = pgTable('sale_lines', {
   id: id(), saleId: uuid('sale_id').notNull().references(() => sales.id), productId: uuid('product_id').notNull().references(() => products.id), description: text('description').notNull(),
@@ -175,14 +175,15 @@ export const deliveryRoutes = pgTable('delivery_routes', { id: id(), companyId: 
   kind: text('kind').notNull().default('REPARTO'), // REPARTO | PREVENTA
   weekday: integer('weekday'),
   weekdays: integer('weekdays').array(), // 1 = lunes ... 7 = domingo; null = sin día fijo
-  defaultUserId: uuid('default_user_id').references(() => users.id), // chofer/preventista habitual de esta ruta
+  defaultUserId: uuid('default_user_id').references(() => users.id), // el primero de userIds (compatibilidad)
+  userIds: uuid('user_ids').array(), // choferes / preventistas de esta ruta (puede haber varios)
 }, (t) => [uniqueIndex('routes_company_code').on(t.companyId, t.code)]);
 export const deliveryRuns = pgTable('delivery_runs', {
   id: id(), companyId: uuid('company_id').notNull().references(() => companies.id), routeId: uuid('route_id').notNull().references(() => deliveryRoutes.id), date: text('date').notNull(), driverId: uuid('driver_id').references(() => users.id),
   status: text('status').notNull().default('PLANIFICADA'), // PLANIFICADA | EN_CURSO | CERRADA
   vehicleId: uuid('vehicle_id'),
   startedAt: timestamp('started_at', { withTimezone: true }), closedAt: timestamp('closed_at', { withTimezone: true }), createdAt: createdAt(),
-}, (t) => [uniqueIndex('runs_route_date').on(t.routeId, t.date)]);
+}, (t) => [uniqueIndex('runs_route_date_driver').on(t.routeId, t.date, t.driverId)]);
 export const runStops = pgTable('run_stops', {
   id: id(), runId: uuid('run_id').notNull().references(() => deliveryRuns.id), customerId: uuid('customer_id').notNull().references(() => customers.id), saleId: uuid('sale_id').references(() => sales.id),
   seq: integer('seq').notNull(), status: text('status').notNull().default('PENDIENTE'), // PENDIENTE | ENTREGADA | PARCIAL | NO_ENTREGADA
