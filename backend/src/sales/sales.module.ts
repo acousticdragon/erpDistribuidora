@@ -1,7 +1,7 @@
 import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, HttpCode, Inject, Injectable, Module, NotFoundException, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsDateString, IsIn, IsNumberString, IsObject, IsOptional, IsString, IsUUID, Length, ValidateNested } from 'class-validator';
-import { SQL, and, desc, eq, gte, inArray, isNotNull, lte, sql } from 'drizzle-orm';
+import { SQL, and, desc, eq, gte, inArray, isNotNull, lte, ne, sql } from 'drizzle-orm';
 import { DB, Db } from '../db/db';
 import { branches, cashMovements, companies, customers, pointsOfSale, products, saleLineLots, saleLines, sales, users, warehouses } from '../db/schema';
 import { AuditService } from '../audit/audit.service';
@@ -167,7 +167,7 @@ class SalesController {
   @Get('map') @Requires('ventas.ver_propias')
   async map(@CurrentActor() a: Actor, @Query('date') date?: string) {
     const d = /^\d{4}-\d{2}-\d{2}$/.test(date ?? '') ? date! : todayAR(); const sc = branchScope(a);
-    const c: SQL[] = [eq(branches.companyId, a.companyId), gte(sales.createdAt, new Date(`${d}T00:00:00-03:00`)), lte(sales.createdAt, new Date(`${d}T23:59:59.999-03:00`)), isNotNull(sales.geoLat)];
+    const c: SQL[] = [eq(branches.companyId, a.companyId), gte(sales.createdAt, new Date(`${d}T00:00:00-03:00`)), lte(sales.createdAt, new Date(`${d}T23:59:59.999-03:00`)), isNotNull(sales.geoLat), ne(sales.status, 'ANULADA')];
     if (sc) c.push(inArray(sales.branchId, sc.length ? sc : [NIL])); if (!can(a, 'ventas.ver')) c.push(eq(sales.createdById, a.id));
     const rows = await this.db.select({ id: sales.id, number: sales.number, total: sales.total, status: sales.status, lat: sales.geoLat, lng: sales.geoLng, at: sales.createdAt, customer: customers.tradeName, seller: users.fullName }).from(sales).innerJoin(branches, eq(branches.id, sales.branchId)).innerJoin(customers, eq(customers.id, sales.customerId)).innerJoin(users, eq(users.id, sales.createdById)).where(and(...c)).orderBy(desc(sales.createdAt)).limit(300);
     return rows.map((r) => ({ ...r, lat: Number(r.lat), lng: Number(r.lng) }));

@@ -186,7 +186,7 @@ describe('Portal: reclamos, datos y usuarios', () => {
   it('foto de producto: se publica sin sesión y rechaza formatos inválidos', async () => {
     const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
     ok(await admin('PATCH', `/products/${p1.id}`, { imageUrl: png })); const r = await (await import('supertest')).default(c.http).get(`/api/portal/images/${p1.id}`); expect(r.status).toBe(200); expect(r.headers['content-type']).toContain('image/png');
-    expect((await (await import('supertest')).default(c.http).get(`/api/portal/images/${p1.id.replace(/.$/, '0')}`)).status).toBe(404);
+    expect((await (await import('supertest')).default(c.http).get(`/api/portal/images/${p1.id.replace(/.$/, (ch: string) => (ch === '0' ? '1' : '0'))}`)).status).toBe(404);
     expect(ok(await owner('GET', '/portal/catalog?q=papas'))[0].hasImage).toBe(true);
   });
 });
