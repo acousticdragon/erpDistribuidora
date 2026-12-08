@@ -26,6 +26,7 @@ class SettleDto { @IsNumberString() countedCash!: string; @IsOptional() @IsNumbe
 export class VisitStopDto { @IsUUID() stopId!: string; @IsIn(['PEDIDO', 'SIN_PEDIDO', 'CERRADO', 'AUSENTE']) result!: string; @IsOptional() @IsString() @Length(0, 300) note?: string; @IsOptional() @IsNumberString() lat?: string; @IsOptional() @IsNumberString() lng?: string; @IsOptional() @IsNumberString() accuracy?: string; @IsOptional() @IsString() clientRequestId?: string }
 class RunDto { @IsUUID() routeId!: string; @Matches(/^\d{4}-\d{2}-\d{2}$/) date!: string; @IsOptional() @IsUUID() driverId?: string }
 class AddStopDto { @IsUUID() saleId!: string }
+class AssignRouteDto { @IsUUID() routeId!: string; @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) date?: string; @IsOptional() @IsBoolean() addToRoute?: boolean }
 class StopLineDto { @IsUUID() lineId!: string; @IsNumberString() delivered!: string }
 export class StopUpdateDto { @IsUUID() stopId!: string; @IsIn(['ENTREGADA', 'PARCIAL', 'NO_ENTREGADA']) status!: string; @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => StopLineDto) lines?: StopLineDto[]; @IsOptional() @IsNumberString() collect?: string; @IsOptional() @IsIn(['EFECTIVO', 'TRANSFERENCIA', 'OTRO']) collectMethod?: string; @IsOptional() @IsString() @Length(0, 300) note?: string; @IsOptional() @IsString() clientRequestId?: string; @IsOptional() @IsNumberString() lat?: string; @IsOptional() @IsNumberString() lng?: string; @IsOptional() @IsNumberString() accuracy?: string }
 class OrderDto { @IsArray() @ArrayMaxSize(500) @IsUUID(undefined, { each: true }) stopIds!: string[] }
@@ -188,6 +189,29 @@ export class LogisticsService {
       ${scope}
       order by retry desc, s.delivery_date nulls last, s.created_at limit 200`)) as any).rows ?? [];
     return rows;
+  }
+  /** Próxima fecha (desde `from`) en que la ruta sale según sus días fijos; si no tiene días, la misma fecha. */
+  nextRouteDate(r: { weekdays?: number[] | null; weekday?: number | null }, from: string) {
+    const ds = dias(r); if (!ds.length) return from;
+    for (let i = 0; i < 8; i++) { const d = new Date(`${from}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + i); if (ds.includes(d.getUTCDay() || 7)) return d.toISOString().slice(0, 10); }
+    return from;
+  }
+  /** Suma un pedido pendiente a una RUTA (no a una jornada): usa la jornada de esa ruta en la próxima fecha en que sale, y la crea si todavía no existe. */
+  async assignToRoute(a: Actor, saleId: string, b: { routeId: string; date?: string; addToRoute?: boolean }) {
+    const route = await this.route(a, b.routeId); if (route.kind !== 'REPARTO') throw new ConflictException('Elegí una ruta de reparto');
+    const [s] = await this.db.select().from(sales).where(eq(sales.id, saleId)); if (!s) throw new NotFoundException('Venta inexistente');
+    const [c] = await this.db.select({ id: customers.id }).from(customers).where(and(eq(customers.id, s.customerId), eq(customers.companyId, a.companyId))); if (!c) throw new NotFoundException('Venta inexistente');
+    const hoy = todayAR(); const desde = s.deliveryDate && s.deliveryDate > hoy ? s.deliveryDate : hoy; const date = b.date ?? this.nextRouteDate(route, desde);
+    if (date < hoy) throw new ConflictException('La fecha ya pasó');
+    if (b.addToRoute) { const [p] = await this.db.select({ n: sql<number>`coalesce(max(${routeCustomers.position}),0)::int` }).from(routeCustomers).where(eq(routeCustomers.routeId, route.id)); await this.db.insert(routeCustomers).values({ routeId: route.id, customerId: c.id, position: p.n + 1 }).onConflictDoNothing(); }
+    let [run] = await this.db.select().from(deliveryRuns).where(and(eq(deliveryRuns.routeId, route.id), eq(deliveryRuns.date, date)));
+    if (!run) { try { await this.buildRun(a, route, date); } catch (e: any) { if (!(e?.code === '23505' || String(e?.message).includes('runs_route_date'))) throw e; } [run] = await this.db.select().from(deliveryRuns).where(and(eq(deliveryRuns.routeId, route.id), eq(deliveryRuns.date, date))); }
+    if (!run) throw new ConflictException('No se pudo armar la jornada');
+    if (run.status === 'CERRADA') throw new ConflictException('La jornada de esa fecha ya está cerrada: elegí otra fecha');
+    const [ex] = await this.db.select().from(runStops).where(and(eq(runStops.saleId, saleId), eq(runStops.runId, run.id), inArray(runStops.status, ['PENDIENTE', 'PARCIAL', 'ENTREGADA'])));
+    if (!ex) await this.addStop(a, run.id, saleId);
+    await this.audit.log(this.db, a, { action: 'PEDIDO_A_RUTA', entity: 'sale', entityId: saleId, after: { routeId: route.id, date, runId: run.id } });
+    return { runId: run.id, date, route: route.name };
   }
   async addStop(a: Actor, runId: string, saleId: string) {
     const run = await this.run(a, runId); await this.assertDriverOrManager(a, run); if (run.status === 'CERRADA') throw new ConflictException('El reparto está cerrado');
@@ -407,6 +431,7 @@ class LogisticsController {
   }
   @Get('runs/:id') @Requires('logistica.ver') async get(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string) { const r = await this.svc.run(a, id); await this.svc.assertDriverOrManager(a, r); const [route] = await this.db.select().from(deliveryRoutes).where(eq(deliveryRoutes.id, r.routeId)); return { ...r, route: route.name, kind: route.kind, stops: await this.svc.stops(id), collected: (await this.svc.settlement(a, id)).expected }; }
   @Get('pending-deliveries') @Requires('logistica.ver') pendingDel(@CurrentActor() a: Actor) { return this.svc.pendingDeliveries(a); }
+  @Post('pending-deliveries/:id/assign') @HttpCode(200) @Requires('logistica.gestionar') assignRoute(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() b: AssignRouteDto) { return this.svc.assignToRoute(a, id, b); }
   @Post('runs/:id/stops') @Requires('logistica.ver') addStop(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() b: AddStopDto) { return this.svc.addStop(a, id, b.saleId); }
   @Put('runs/:id/order') @Requires('logistica.ver') setOrder(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() b: OrderDto) { return this.svc.setOrder(a, id, b.stopIds); }
   @Get('runs/:id/habit-order') @Requires('logistica.ver') habit(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string) { return this.svc.habitOrder(a, id); }
