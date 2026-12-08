@@ -1,5 +1,5 @@
 // Service worker mínimo de la versión móvil: guarda solo la pantalla (no datos) para abrir sin señal.
-const C = 'erp-m-v3', P = 'erp-m-fotos', F = ['/m/', '/m/app.js', '/m/manifest.webmanifest', '/icon.svg'];
+const C = 'erp-m-v4', P = 'erp-m-fotos', F = ['/m/', '/m/app.js', '/m/manifest.webmanifest', '/icon.svg'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(C).then((c) => c.addAll(F))); self.skipWaiting(); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== C && k !== P).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', (e) => {

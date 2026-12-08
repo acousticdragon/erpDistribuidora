@@ -101,7 +101,16 @@ const canNewCustomer = () => can('clientes.gestionar') && can('clientes.crear_mo
 const uk = (k) => 'm.u.' + (S.me ? S.me.id : '-') + '.' + k;
 const uget = (k, d) => ls.get(uk(k), d), uset = (k, v) => ls.set(uk(k), v);
 // La app se arma sola según lo que el rol de cada usuario permite.
-const MODICON = { NUEVO: '➕', PREVENTA: '📝', REPARTO: '🚚', CLIENTES: '👥', PRODUCTOS: '🏷️' };
+// Íconos de línea (sin emojis): heredan el color del texto.
+const SVG = (d, n = 26) => `<svg width="${n}" height="${n}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const MODICON = {
+  NUEVO: SVG('<path d="M12 5v14M5 12h14"/>'),
+  PREVENTA: SVG('<path d="M9 3h6v3H9z"/><path d="M8 4.5H6a1 1 0 0 0-1 1V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V5.5a1 1 0 0 0-1-1h-2"/><path d="M9 12h6M9 16h4"/>'),
+  REPARTO: SVG('<path d="M2 5h12v11H2z"/><path d="M14 9h4.5L22 12.5V16h-8"/><circle cx="7" cy="18" r="2"/><circle cx="17.5" cy="18" r="2"/>'),
+  CLIENTES: SVG('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><circle cx="17" cy="9" r="2.5"/><path d="M17.5 14c2.5.2 4 2 4 4.5"/>'),
+  PRODUCTOS: SVG('<path d="M12 3 3.5 7.5v9L12 21l8.5-4.5v-9zM3.5 7.5 12 12l8.5-4.5M12 12v9"/>'),
+};
+const MAPICON = SVG('<path d="M9 4 3 6.5v14L9 18l6 2.5 6-2.5v-14L15 6.5zM9 4v14M15 6.5v14"/>', 18);
 const MODS = () => [...(can('pedidos.tomar') && can('ventas.crear') ? [['NUEVO', 'Nuevo pedido']] : []), ...(can('pedidos.tomar') ? [['PREVENTA', 'Ruta de pedidos']] : []), ...(can('logistica.repartir') ? [['REPARTO', 'Reparto']] : []), ...(can('clientes.ver') ? [['CLIENTES', 'Clientes']] : []), ...(can('productos.ver') ? [['PRODUCTOS', 'Precios']] : [])];
 function useLocal() { S.runs = { PREVENTA: uget('run.PREVENTA', null), REPARTO: uget('run.REPARTO', null) }; S.cat = uget('cat', null); S.cust = uget('cust', []); S.prod = uget('prod', []); S.pend = uget('pend', []); S.habit = null; S.order = null; S.sheet = null; S.q = ''; const ms = MODS().map((m) => m[0]); const t = uget('tab', null); S.tab = ms.length > 1 ? 'HOME' : ms[0] || null; }
 const roles = () => [...(can('pedidos.tomar') ? ['PREVENTA'] : []), ...(can('logistica.repartir') ? ['REPARTO'] : [])];
@@ -191,7 +200,7 @@ function runBar(run, kind) {
   const start = run.status === 'PLANIFICADA' ? `<button data-a="start" style="width:100%">${kind === 'PREVENTA' ? 'Iniciar mi jornada' : 'Iniciar reparto'}</button>` : '';
   const blocked = run.stops.some((s) => (kind === 'PREVENTA' || s.required) && s.status === 'PENDIENTE');
   const close = run.status === 'EN_CURSO' ? `<button data-a="close" ${blocked ? 'disabled' : ''} style="width:100%">${kind === 'PREVENTA' ? 'Terminar jornada' : 'Cerrar reparto'}</button>` : '';
-  return runPicker(kind, run) + `<div class="c"><div class="r"><div class="g"><span class="t">${esc(run.route)}</span><div class="m">${run.status.replace('_', ' ').toLowerCase()} · ${progress(run)}</div></div><button class="s z" data-a="map">🗺 Mapa</button></div>${start || close ? '<div style="height:8px"></div>' + start + close : ''}${run.status === 'EN_CURSO' ? `<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:auto" data-a="share" ${S.share ? 'checked' : ''}> Compartir mi ubicación (cada 2 min)</label>` : ''}</div>`;
+  return runPicker(kind, run) + `<div class="c"><div class="r"><div class="g"><span class="t">${esc(run.route)}</span><div class="m">${run.status.replace('_', ' ').toLowerCase()} · ${progress(run)}</div></div><button class="s z ib" data-a="map">${MAPICON} Mapa</button></div>${start || close ? '<div style="height:8px"></div>' + start + close : ''}${run.status === 'EN_CURSO' ? `<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:auto" data-a="share" ${S.share ? 'checked' : ''}> Compartir mi ubicación (cada 2 min)</label>` : ''}</div>`;
 }
 function preventa(run) {
   return runBar(run, 'PREVENTA') + nextBanner(run, 'PREVENTA') + run.stops.map((s, i) => `<div class="c"><div class="r"><div class="g"><span class="t">${i + 1}. ${esc(s.customer)}</span><div class="m">${esc(s.address || 'Sin dirección')}</div></div><span class="tag ${s.hasOrder ? 'ok' : ''}">${s.hasOrder ? 'con pedido' : 'sin pedido'}</span></div>${run.status === 'EN_CURSO' ? `<div class="r" style="margin-top:8px"><button class="g" data-a="order" data-i="${i}">${s.hasOrder ? 'Otro pedido' : 'Tomar pedido'}</button>${s.status === 'PENDIENTE' ? `<button class="s" data-a="visit" data-i="${i}">Sin pedido…</button>` : ''}</div>` : ''}${orderBtns(run, s, i)}</div>`).join('');
