@@ -24,6 +24,14 @@ describe('Pedidos levantados sin reparto', () => {
     const run = ok(await admin('POST', '/runs', { routeId: route.id, date: new Date().toISOString().slice(0, 10), driverId: jose.id }));
     ok(await admin('POST', `/runs/${run.id}/stops`, { saleId: s.id }));
     expect(ok(await admin('GET', '/pending-deliveries')).map((x: any) => x.id)).not.toContain(s.id);
+    // Un pedido nuevo se suma a la RUTA (sin jornada previa): se arma la jornada del próximo día en que sale y el cliente queda fijo.
+    const cli2 = ok(await pin('POST', '/customers', { tradeName: 'Otro sin ruta' }));
+    const s2 = ok(await pin('POST', '/sales', { pointOfSaleId: pos.id, customerId: cli2.id, paymentTerm: 'CUENTA_CORRIENTE', origin: 'PREVENTA', lines: [{ productId: p.id, quantity: '1' }] }));
+    const rt = ok(await admin('POST', '/delivery-routes', { code: 'R2', name: 'Reparto semanal', kind: 'REPARTO', weekdays: [1, 2, 3, 4, 5, 6, 7], userIds: [jose.id] }));
+    const as = ok(await admin('POST', `/pending-deliveries/${s2.id}/assign`, { routeId: rt.id, addToRoute: true }), 200);
+    expect(as.runId).toBeTruthy(); expect(ok(await admin('GET', '/pending-deliveries')).map((x: any) => x.id)).not.toContain(s2.id);
+    expect((ok(await admin('GET', `/runs/${as.runId}`)) as any).stops.map((x: any) => x.customerId)).toContain(cli2.id);
+    expect((ok(await admin('GET', `/delivery-routes/${rt.id}/customers`)) as any[]).map((x) => x.id)).toContain(cli2.id);
     ok(await admin('PATCH', `/users/${users.find((u: any) => u.username === 'pinocho').id}`, { driverIds: [] }));
   });
 });
