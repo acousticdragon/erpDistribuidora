@@ -27,3 +27,24 @@ describe('Pedidos levantados sin reparto', () => {
     ok(await admin('PATCH', `/users/${users.find((u: any) => u.username === 'pinocho').id}`, { driverIds: [] }));
   });
 });
+
+describe('Rutas con varios usuarios', () => {
+  it('varios preventistas = una jornada por cada uno; varios choferes comparten la jornada de reparto', async () => {
+    const b = ok(await admin('GET', '/org/branches'))[0]; const roles = ok(await admin('GET', '/users/roles')) as any[]; const R = (n: string) => roles.find((r) => r.name === n).id;
+    const mk = async (u: string, r: string) => ok(await admin('POST', '/users', { username: u, fullName: u, password: 'clave-larga-123', roleIds: [R(r)], branchIds: [b.id] }));
+    const p1 = await mk('prev1', 'Preventista'); const p2 = await mk('prev2', 'Preventista'); const c1 = await mk('chof1', 'Chofer'); const c2 = await mk('chof2', 'Chofer');
+    const hoy = new Date(); const dow = ((hoy.getUTCDay() + 6 - (hoy.getUTCHours() < 3 ? 1 : 0) + 7) % 7) + 1; // aproximado: hora Argentina
+    const cli = ok(await admin('POST', '/customers', { tradeName: 'Cliente ruta' }));
+    const rp = ok(await admin('POST', '/delivery-routes', { code: 'PV', name: 'Preventa', kind: 'PREVENTA', weekdays: [1, 2, 3, 4, 5, 6, 7], userIds: [p1.id, p2.id] }));
+    const rr = ok(await admin('POST', '/delivery-routes', { code: 'RP', name: 'Reparto', kind: 'REPARTO', weekdays: [1, 2, 3, 4, 5, 6, 7], userIds: [c1.id, c2.id] }));
+    for (const r of [rp, rr]) ok(await admin('POST', `/delivery-routes/${r.id}/customers`, { customerIds: [cli.id] }));
+    void dow;
+    const q = c.call(await c.login('prev2', 'clave-larga-123')); const d1 = c.call(await c.login('chof1', 'clave-larga-123')); const d2 = c.call(await c.login('chof2', 'clave-larga-123'));
+    const hoyAR = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+    const m2 = ok(await q('GET', `/runs?date=${hoyAR}&mine=1`)) as any[]; expect(m2.filter((x) => x.routeId === rp.id)).toHaveLength(1);
+    const a1 = ok(await d1('GET', `/runs?date=${hoyAR}&mine=1`)) as any[]; const a2 = ok(await d2('GET', `/runs?date=${hoyAR}&mine=1`)) as any[];
+    const rep1 = a1.find((x) => x.routeId === rr.id); const rep2 = a2.find((x) => x.routeId === rr.id); expect(rep1).toBeTruthy(); expect(rep2?.id).toBe(rep1.id);
+    const all = ok(await admin('GET', `/runs?date=${hoyAR}`)) as any[]; expect(all.filter((x) => x.routeId === rp.id)).toHaveLength(2); expect(all.filter((x) => x.routeId === rr.id)).toHaveLength(1);
+    expect((ok(await d2('GET', `/runs/${rep1.id}`)) as any).id).toBe(rep1.id);
+  });
+});
