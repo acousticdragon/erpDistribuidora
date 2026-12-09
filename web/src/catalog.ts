@@ -1,6 +1,6 @@
 import { get } from './api';
 import { kvGet, kvSet } from './offline';
-export type Catalog = { generatedAt: string; validHours: number; pointsOfSale: any[]; products: any[]; customers: any[]; priceListItems: { priceListId: string; productId: string; price: string }[] };
+export type Catalog = { generatedAt: string; validHours: number; pointsOfSale: any[]; products: any[]; customers: any[]; sellers?: { id: string; name: string }[]; priceListItems: { priceListId: string; productId: string; price: string }[] };
 /** Descarga el catálogo (productos, precios, clientes) y lo guarda en el dispositivo; sin conexión usa la última copia. */
 export async function loadCatalog(): Promise<{ cat: Catalog; offline: boolean; stale: boolean } | null> {
   try { const c = await get<Catalog>('/sync/bootstrap'); await kvSet('catalog', c); return { cat: c, offline: false, stale: false }; }

@@ -28,7 +28,8 @@ export class CreateSaleDto {
 class DeliverLineDto { @IsUUID() lineId!: string; @IsNumberString() delivered!: string }
 class DeliverDto { @IsArray() @ValidateNested({ each: true }) @Type(() => DeliverLineDto) lines!: DeliverLineDto[]; @IsOptional() @IsNumberString() collect?: string; @IsOptional() @IsIn(['EFECTIVO', 'TRANSFERENCIA', 'OTRO']) collectMethod?: string; @IsOptional() @IsString() @Length(8, 80) clientRequestId?: string }
 class StatusDto { @IsIn(['PREPARADA', 'DESPACHADA']) status!: string }
-class CancelDto { @IsString() @Length(5, 200, { message: 'Indicá el motivo (mínimo 5 caracteres)' }) reason!: string }
+class CancelLineDto { @IsUUID() lineId!: string; @IsNumberString() quantity!: string }
+class CancelDto { @IsString() @Length(5, 200, { message: 'Indicá el motivo (mínimo 5 caracteres)' }) reason!: string; @IsOptional() @IsArray() @ArrayMaxSize(200) @ValidateNested({ each: true }) @Type(() => CancelLineDto) lines?: CancelLineDto[] }
 
 const short0 = (n: number, diff: { isZero(): boolean }) => diff.isZero() ? `Pedido #${n} entregado` : `Pedido #${n} entregado parcialmente`;
 @Injectable()
@@ -145,6 +146,38 @@ export class SalesService {
       await this.audit.log(tx, a, { action: 'VENTA_ANULAR', entity: 'sale', entityId: id, reason });
     }); return { id, status: 'ANULADA' };
   }
+  /** Anulación parcial: devuelve al stock (a sus lotes de origen) solo lo indicado y ajusta importes, cuenta corriente y caja. Si se anula todo, es una anulación completa. */
+  async cancelLines(a: Actor, id: string, items: { lineId: string; quantity: string }[], reason: string) {
+    const [s] = await this.db.select().from(sales).innerJoin(branches, eq(branches.id, sales.branchId)).where(and(eq(sales.id, id), eq(branches.companyId, a.companyId))); if (!s) throw new NotFoundException('Venta inexistente');
+    const sale = s.sales; assertBranch(a, sale.branchId); if (sale.status === 'ANULADA') throw new ConflictException('La venta ya está anulada');
+    if (sale.fiscalStatus !== 'SIN_FACTURAR') throw new ConflictException('La venta tiene comprobante fiscal: emití una nota de crédito en lugar de anularla');
+    const ls = await this.db.select().from(saleLines).where(eq(saleLines.saleId, id)); const eff = (l: typeof ls[number]) => D(l.quantityDelivered ?? l.quantityRequested);
+    const want = new Map<string, ReturnType<typeof D>>(); for (const it of items) { const q = D(it.quantity); if (!q.gt(0)) throw new BadRequestException('La cantidad a anular debe ser mayor a cero'); want.set(it.lineId, (want.get(it.lineId) ?? D(0)).plus(q)); }
+    for (const [lid, q] of want) { const l = ls.find((x) => x.id === lid); if (!l) throw new BadRequestException('Hay una línea que no es de esta venta'); if (q.gt(eff(l))) throw new ConflictException(`No se puede anular más de lo que tiene la línea ("${l.description}": ${qty3(eff(l))})`); }
+    const remaining = ls.reduce((t, l) => t.plus(eff(l).minus(want.get(l.id) ?? 0)), D(0)); if (!remaining.gt(0)) return this.cancel(a, id, reason);
+    const deferred = sale.origin === 'PREVENTA' || sale.origin === 'PORTAL' || sale.paymentTerm === 'CUENTA_CORRIENTE';
+    const [pos] = await this.db.select().from(pointsOfSale).where(eq(pointsOfSale.id, sale.pointOfSaleId));
+    const [mv] = !deferred ? await this.db.select().from(cashMovements).where(and(eq(cashMovements.referenceType, 'sale'), eq(cashMovements.referenceId, id))) : [];
+    const session = mv ? await this.cash.openSessionFor(this.db, a) : null; if (mv && !session) throw new BadRequestException('Abrí tu caja: el dinero devuelto sale de la caja');
+    return this.db.transaction(async (tx) => {
+      let dTotal = D(0), dDisc = D(0);
+      for (const [lid, q] of want) {
+        const l = ls.find((x) => x.id === lid)!; const e = eff(l); const left = e.minus(q); const ratio = e.gt(0) ? left.div(e) : D(0);
+        const newTotal = D(l.total).times(ratio).toDecimalPlaces(2); const newDisc = D(l.discount).times(ratio).toDecimalPlaces(2); dTotal = dTotal.plus(D(l.total).minus(newTotal)); dDisc = dDisc.plus(D(l.discount).minus(newDisc));
+        const taken = await tx.select().from(saleLineLots).where(eq(saleLineLots.saleLineId, l.id)); const back = this.scaleLots(taken, q);
+        await this.inv.restore(tx, this.u(a), { warehouseId: pos.warehouseId, productId: l.productId, quantity: q.toString(), lots: back, referenceType: 'sale', referenceId: id, kind: 'ANULACION_VENTA' });
+        for (const b of back) { const row = taken.find((t) => t.lotId === b.lotId)!; const rest = D(row.quantity).minus(b.quantity); if (rest.gt(0)) await tx.update(saleLineLots).set({ quantity: qty3(rest) }).where(eq(saleLineLots.id, row.id)); else await tx.delete(saleLineLots).where(eq(saleLineLots.id, row.id)); }
+        await tx.update(saleLines).set(l.quantityDelivered !== null ? { quantityDelivered: qty3(left), quantityRequested: qty3(D(l.quantityRequested).minus(q).lt(left) ? left : D(l.quantityRequested).minus(q)), total: money(newTotal), discount: money(newDisc) } : { quantityRequested: qty3(left), total: money(newTotal), discount: money(newDisc) }).where(eq(saleLines.id, l.id));
+      }
+      const newSale = D(sale.total).minus(dTotal); const newPaid = D(sale.paid).gt(newSale) ? newSale : D(sale.paid);
+      await tx.update(sales).set({ total: money(newSale), subtotal: money(D(sale.subtotal).minus(dTotal).minus(dDisc)), discount: money(D(sale.discount).minus(dDisc)), paid: money(newPaid) }).where(eq(sales.id, id));
+      if (deferred) await this.acc.ledger(tx, this.u(a), { customerId: sale.customerId, kind: 'ANULACION_VENTA', amount: dTotal.neg().toString(), saleId: id, reason: `Anulación parcial: ${reason}` });
+      if (mv && session) { const back = D(sale.paid).minus(newPaid); if (back.gt(0)) await this.cash.record(tx, { sessionId: session.id, kind: 'ANULACION', method: mv.method, amount: back.neg().toString(), referenceType: 'sale', referenceId: id, note: `Anulación parcial: ${reason}`, userId: a.id }); }
+      await notify(tx, a.companyId, sale.customerId, 'pedidos', `Pedido #${sale.number} modificado`, `Se anuló parte del pedido. Total ${money(newSale)}. ${reason}`, id);
+      await this.audit.log(tx, a, { action: 'VENTA_ANULAR_PARCIAL', entity: 'sale', entityId: id, reason, after: { lines: items, total: money(newSale) } });
+      return { id, status: sale.status, total: money(newSale), cancelled: money(dTotal) };
+    });
+  }
   private scaleLots(taken: { lotId: string; quantity: string }[], qty: ReturnType<typeof D>) { // devuelve a los lotes lo que efectivamente quedó con el cliente (cantidad entregada)
     let left = qty; const out: { lotId: string; quantity: string }[] = []; for (const t of taken) { if (left.lte(0)) break; const x = D(t.quantity).lt(left) ? D(t.quantity) : left; out.push({ lotId: t.lotId, quantity: qty3(x) }); left = left.minus(x); } return out;
   }
@@ -185,6 +218,6 @@ class SalesController {
     if (b.collect && D(b.collect).gt(0)) { const s = await this.svc.get(a, id); payment = await this.acc.collect(a, { customerId: s.customerId, amount: b.collect, method: b.collectMethod ?? 'EFECTIVO', clientRequestId: b.clientRequestId, note: `Cobro en entrega de la venta #${s.number}`, noSession: true }); }
     return { ...r, paymentId: payment?.id ?? null };
   }
-  @Post(':id/cancel') @HttpCode(200) @Requires('ventas.anular') cancel(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() b: CancelDto) { return this.svc.cancel(a, id, b.reason); }
+  @Post(':id/cancel') @HttpCode(200) @Requires('ventas.anular') cancel(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() b: CancelDto) { return b.lines?.length ? this.svc.cancelLines(a, id, b.lines, b.reason) : this.svc.cancel(a, id, b.reason); }
 }
 @Module({ imports: [AccountsModule, CashModule, InventoryModule], providers: [SalesService], controllers: [SalesController], exports: [SalesService] }) export class SalesModule {}

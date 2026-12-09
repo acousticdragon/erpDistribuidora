@@ -7,6 +7,21 @@ import { getPosition } from '../geo';
 import { Badge, Btn, Card, Field, Page, useAction, useToast } from '../ui';
 import { money, num } from '../format';
 type Line = { productId: string; name: string; qty: string; price: number; byWeight: boolean };
+/** Cliente de la venta: "Consumidor final" para la venta en puerta, o cualquier cliente buscándolo por nombre, código o dirección y filtrando por preventista. */
+function CustomerPicker({ cat, value, valueName, preventa, onPick }: { cat: Catalog; value: string; valueName?: string; preventa: boolean; onPick: (id: string) => void }) {
+  const [open, setOpen] = useState(false); const [q, setQ] = useState(''); const [seller, setSeller] = useState('');
+  const cf = cat.customers.find((c: any) => c.kind === 'CONSUMIDOR_FINAL'); const sellers = cat.sellers ?? []; const sname = (id?: string) => sellers.find((x) => x.id === id)?.name;
+  const cur = cat.customers.find((c: any) => c.id === value); const show = open || !value; const s = q.trim().toLowerCase();
+  const list = cat.customers.filter((c: any) => c.kind !== 'CONSUMIDOR_FINAL' && (!seller || (seller === '-' ? !c.salespersonId : c.salespersonId === seller)) && (!s || `${c.name} ${c.code ?? ''} ${c.address ?? ''}`.toLowerCase().includes(s)));
+  return <div>
+    <div className="row" style={{ marginBottom: 6 }}><span className="grow">Cliente: <b>{cur?.name ?? valueName ?? 'sin elegir'}</b>{cur?.kind === 'CONSUMIDOR_FINAL' && <> <Badge tone="gray">venta en puerta</Badge></>}</span>
+      {cf && !preventa && value !== cf.id && <Btn kind="ghost" className="sm" onClick={() => { onPick(cf.id); setOpen(false); }}>Consumidor final</Btn>}
+      {value && <Btn kind="ghost" className="sm" onClick={() => setOpen(!open)}>{open ? 'Cerrar' : 'Buscar otro cliente'}</Btn>}</div>
+    {show && <div>
+      <div className="inline"><Field label="Buscar cliente"><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Nombre, código o dirección" /></Field>{sellers.length > 0 && <Field label="Preventista"><select value={seller} onChange={(e) => setSeller(e.target.value)}><option value="">Todos</option>{sellers.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}<option value="-">Sin preventista</option></select></Field>}</div>
+      <div style={{ maxHeight: 240, overflow: 'auto', marginTop: 6 }}>{list.slice(0, 50).map((c: any) => <button key={c.id} type="button" className={`prod-btn ${c.id === value ? 'on' : ''}`} style={{ width: '100%', textAlign: 'left' }} onClick={() => { onPick(c.id); setOpen(false); setQ(''); }}><span><b>{c.name}</b>{c.kind === 'PROVISORIO' && <> <Badge tone="amber">provisorio</Badge></>}<div className="muted">{c.address ?? 'Sin dirección'}{sname(c.salespersonId) ? ` · ${sname(c.salespersonId)}` : ''}</div></span></button>)}
+        {!list.length && <p className="muted">No hay clientes con ese filtro.</p>}{list.length > 50 && <p className="muted">Se muestran 50 de {list.length}: escribí más para acotar.</p>}</div></div>}</div>;
+}
 /** Pantalla de venta compartida entre mostrador y preventa (la preventa siempre va a cuenta corriente y se envía por la bandeja). */
 export function SaleScreen({ preventa, initialCustomerId, initialCustomerName, onSaved }: { preventa?: boolean; initialCustomerId?: string; initialCustomerName?: string; onSaved?: (customerId: string) => void }) {
   const toast = useToast(); const [cat, setCat] = useState<Catalog | null>(null); const [info, setInfo] = useState<{ offline: boolean; stale: boolean }>({ offline: false, stale: false });
@@ -42,7 +57,7 @@ export function SaleScreen({ preventa, initialCustomerId, initialCustomerName, o
   return <Page title={preventa ? 'Nuevo pedido' : 'Venta de mostrador'} actions={<>{info.offline && <Badge tone="amber">Catálogo sin conexión</Badge>}</>}>
     {info.stale && <div className="alert warn">Los precios de este dispositivo tienen más de {cat.validHours} h. Sincronizá cuando puedas.</div>}
     <div className="pos"><div>
-      <Card>{locked && customerId ? <div className="row" style={{ marginBottom: 8 }}><span className="grow">Pedido para: <b>{customerName ?? 'cliente de tu ruta'}</b></span><Btn kind="ghost" className="sm" onClick={() => setLocked(false)}>Cambiar cliente</Btn></div> : <div className="inline"><Field label="Cliente"><select value={customerId} onChange={(e) => reprice(e.target.value)}><option value="">Elegí un cliente…</option>{customerId && !customer && <option value={customerId}>{customerName ?? 'Cliente de tu ruta'}</option>}{cat.customers.map((c) => <option key={c.id} value={c.id}>{c.name}{c.kind === 'PROVISORIO' ? ' (provisorio)' : ''}</option>)}</select></Field>
+      <Card>{locked && customerId ? <div className="row" style={{ marginBottom: 8 }}><span className="grow">Pedido para: <b>{customerName ?? 'cliente de tu ruta'}</b></span><Btn kind="ghost" className="sm" onClick={() => setLocked(false)}>Cambiar cliente</Btn></div> : <div className="inline"><div style={{ flex: 1, minWidth: 260 }}><CustomerPicker cat={cat} value={customerId} valueName={customerName} preventa={!!preventa} onPick={reprice} /></div>
         {cat.pointsOfSale.length > 1 && <Field label="Punto de venta"><select value={pos} onChange={(e) => setPos(e.target.value)}>{cat.pointsOfSale.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>}</div>}
         {locked && customerId && cat.pointsOfSale.length > 1 && <Field label="Punto de venta"><select value={pos} onChange={(e) => setPos(e.target.value)}>{cat.pointsOfSale.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>}
         <Field label="Buscar producto o escanear código"><input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && q) { e.preventDefault(); onScan(q.trim()); } }} placeholder="Nombre, código o código de barras" autoFocus /></Field>

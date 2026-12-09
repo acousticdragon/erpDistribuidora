@@ -64,7 +64,7 @@ export class InventoryService {
   /** Reingresa a los lotes de origen (anulaciones, faltantes de entrega). */
   async restore(ex: Executor, a: { userId: string; companyId: string }, i: { warehouseId: string; productId: string; quantity: string; lots: { lotId: string; quantity: string }[]; referenceType: string; referenceId: string; kind: string }) {
     for (const l of i.lots) { await this.lotBalanceAdd(ex, l.lotId, i.warehouseId, l.quantity); await ex.update(lots).set({ status: 'ACTIVO' }).where(and(eq(lots.id, l.lotId), eq(lots.status, 'AGOTADO'))); }
-    await this.move(ex, { warehouseId: i.warehouseId, productId: i.productId, delta: i.quantity, kind: i.kind, referenceType: i.referenceType, referenceId: i.referenceId, userId: a.userId });
+    await this.move(ex, { warehouseId: i.warehouseId, productId: i.productId, delta: i.quantity, kind: i.kind, referenceType: i.referenceType, referenceId: i.referenceId, userId: a.userId, allowNegative: true }); // devolver stock nunca se rechaza, aunque el saldo siga negativo (mercadería vendida antes de cargar la boleta)
   }
   async warehouse(ex: Executor, a: Actor, id: string) {
     const [w] = await ex.select({ w: warehouses, companyId: branches.companyId }).from(warehouses).innerJoin(branches, eq(branches.id, warehouses.branchId)).where(eq(warehouses.id, id));

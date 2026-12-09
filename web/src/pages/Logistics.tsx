@@ -29,7 +29,7 @@ function RunMap({ run }: { run: any }) {
   const tr = useAsync(() => get(`/tracking/runs/${run.id}`), [run.id, run.status]);
   const ords = useAsync(() => get(`/sales/map?date=${run.date ?? ''}`).catch(() => []), [run.id, run.status]);
   const markers: MapMarker[] = useMemo(() => {
-    const m: MapMarker[] = []; (run.stops ?? []).forEach((s: any, i: number) => { if (s.lat && s.lng) m.push({ lat: Number(s.lat), lng: Number(s.lng), label: String(i + 1), color: STATUS_COLOR[s.status] ?? '#6b7280', title: s.customer, popup: `${i + 1}. ${s.customer}\n${s.hasOrder ? 'Con pedido' : 'Sin pedido'} · ${s.status.replace('_', ' ')}` }); });
+    const m: MapMarker[] = []; (run.stops ?? []).forEach((s: any, i: number) => { const la = s.lat ?? s.orderLat, ln = s.lng ?? s.orderLng; if (la && ln) m.push({ lat: Number(la), lng: Number(ln), label: String(i + 1), color: STATUS_COLOR[s.status] ?? '#6b7280', title: s.customer, popup: `${i + 1}. ${s.customer}\n${s.hasOrder ? 'Con pedido' : 'Sin pedido'} · ${s.status.replace('_', ' ')}${s.lat ? '' : '\nUbicación: donde se levantó el pedido'}` }); });
     for (const e of tr.data?.events ?? []) if (e.lat != null && e.lng != null) m.push({ lat: e.lat, lng: e.lng, label: e.kind === 'COBRO' ? '$' : '✓', color: EVENT_COLOR[e.kind] ?? '#2563eb', shape: 'dot', title: EVENT_LABEL[e.kind] ?? e.kind, popup: `${EVENT_LABEL[e.kind] ?? e.kind}${e.customer ? ' · ' + e.customer : ''}\n${hhmm(e.at)}${e.amount ? ' · ' + money(e.amount) : ''}\nLugar donde se registró` });
     for (const o of ords.data ?? []) m.push({ lat: o.lat, lng: o.lng, label: 'P', color: '#0ea5e9', shape: 'dot', title: `Pedido #${o.number}`, popup: `Pedido #${o.number} · ${o.customer}\nLevantó ${o.seller} · ${hhmm(o.at)}\n${money(o.total)}` });
     return m;

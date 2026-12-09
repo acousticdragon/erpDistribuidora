@@ -51,14 +51,14 @@ export class LogisticsService {
   }
 
   async stops(runId: string) {
-    const rows = await this.db.select({ s: runStops, customer: customers.tradeName, address: customers.address, lat: customers.lat, lng: customers.lng, phone: customers.phone, saleNumber: sales.number, saleTotal: sales.total, saleStatus: sales.status, paymentTerm: sales.paymentTerm, saleDeliveryDate: sales.deliveryDate })
+    const rows = await this.db.select({ s: runStops, customer: customers.tradeName, address: customers.address, lat: customers.lat, lng: customers.lng, phone: customers.phone, saleNumber: sales.number, saleTotal: sales.total, saleStatus: sales.status, paymentTerm: sales.paymentTerm, saleDeliveryDate: sales.deliveryDate, orderLat: sales.geoLat, orderLng: sales.geoLng })
       .from(runStops).innerJoin(customers, eq(customers.id, runStops.customerId)).leftJoin(sales, eq(sales.id, runStops.saleId)).where(eq(runStops.runId, runId)).orderBy(runStops.seq);
     const [run] = await this.db.select({ r: deliveryRuns, kind: deliveryRoutes.kind }).from(deliveryRuns).innerJoin(deliveryRoutes, eq(deliveryRoutes.id, deliveryRuns.routeId)).where(eq(deliveryRuns.id, runId));
     // Preventa: "con pedido" = el preventista cargó un pedido a ese cliente en el día de la jornada.
     let taken = new Map<string, { n: number; total: string }>();
     if (run?.kind === 'PREVENTA' && run.r.driverId && rows.length) taken = await this.ordersTaken(run.r.driverId, run.r.date, rows.map((x) => x.s.customerId));
     return rows.map((r) => { const t = taken.get(r.s.customerId); const hasOrder = run?.kind === 'PREVENTA' ? !!t : !!r.s.saleId;
-      return { ...r.s, customer: r.customer, address: r.address, lat: r.lat, lng: r.lng, phone: r.phone, saleNumber: r.saleNumber, saleTotal: r.saleTotal, saleStatus: r.saleStatus, paymentTerm: r.paymentTerm, saleDeliveryDate: r.saleDeliveryDate, required: run?.kind === 'PREVENTA' ? true : !!r.s.saleId && !!r.saleDeliveryDate && r.saleDeliveryDate <= (run?.r.date ?? ''), hasOrder, orderCount: run?.kind === 'PREVENTA' ? (t?.n ?? 0) : r.s.saleId ? 1 : 0, orderTotal: run?.kind === 'PREVENTA' ? (t?.total ?? '0') : (r.saleTotal ?? '0') }; });
+      return { ...r.s, customer: r.customer, address: r.address, lat: r.lat, lng: r.lng, orderLat: r.orderLat, orderLng: r.orderLng, phone: r.phone, saleNumber: r.saleNumber, saleTotal: r.saleTotal, saleStatus: r.saleStatus, paymentTerm: r.paymentTerm, saleDeliveryDate: r.saleDeliveryDate, required: run?.kind === 'PREVENTA' ? true : !!r.s.saleId && !!r.saleDeliveryDate && r.saleDeliveryDate <= (run?.r.date ?? ''), hasOrder, orderCount: run?.kind === 'PREVENTA' ? (t?.n ?? 0) : r.s.saleId ? 1 : 0, orderTotal: run?.kind === 'PREVENTA' ? (t?.total ?? '0') : (r.saleTotal ?? '0') }; });
   }
   /** Pedidos que cargó un preventista a esos clientes en una fecha (hora argentina). */
   async ordersTaken(userId: string, date: string, customerIds: string[]) {

@@ -158,4 +158,23 @@ describe('Logística', () => {
     const plan = ok(await prev('GET', '/visit-plan')) as any[]; expect(Array.isArray(plan)).toBe(true);
     const s = ok(await prev('POST', '/visit-plan/suggest')); expect(s).toHaveProperty('plan');
   });
+  it('anular con stock negativo devuelve igual; y se puede anular parcialmente', async () => {
+    const pn = ok(await admin('POST', '/products', { code: 'N1', name: 'Nuevo sin boleta', price: '100', cost: '60' }));
+    const bal0 = ok(await admin('GET', `/customers/${mine.id}/ledger`)).balance;
+    // vendido antes de cargar la boleta: el stock queda en negativo y aun así se puede anular
+    const r = ok(await prev('POST', '/sync', { items: [{ clientRequestId: 'off-sale-neg-1', kind: 'SALE', payload: { pointOfSaleId: pos.id, customerId: mine.id, paymentTerm: 'CUENTA_CORRIENTE', origin: 'PREVENTA', lines: [line(pn, '5', { unitPrice: '100' })] } }] })); expect(r.okCount).toBe(1);
+    expect(await stock(pn)).toBe(-5);
+    const sid = (ok(await admin('GET', `/sales?customerId=${mine.id}&status=CONFIRMADA`)) as any[]).find((x: any) => x.total === '500.00').id;
+    const full = ok(await admin('GET', `/sales/${sid}`)); const l = full.lines[0];
+    expect((await admin('POST', `/sales/${sid}/cancel`, { reason: 'devuelve de más', lines: [{ lineId: l.id, quantity: '9' }] })).status).toBe(409);
+    const p = ok(await admin('POST', `/sales/${sid}/cancel`, { reason: 'Se devolvieron dos', lines: [{ lineId: l.id, quantity: '2' }] })); expect(p.total).toBe('300.00'); expect(await stock(pn)).toBe(-3);
+    const after = ok(await admin('GET', `/sales/${sid}`)); expect(after.status).not.toBe('ANULADA'); expect(after.lines[0].quantityRequested).toBe('3.000'); expect(after.lines[0].total).toBe('300.00');
+    ok(await admin('POST', `/sales/${sid}/cancel`, { reason: 'Anulo todo lo que queda' })); expect(await stock(pn)).toBe(0);
+    expect(ok(await admin('GET', `/sales/${sid}`)).status).toBe('ANULADA'); expect(ok(await admin('GET', `/customers/${mine.id}/ledger`)).balance).toBe(bal0);
+    // anular todas las líneas "parcialmente" equivale a anular la venta completa
+    ok(await admin('POST', '/inventory/receipts', { warehouseId: w.id, productId: pn.id, quantity: '10' }));
+    const s2 = ok(await admin('POST', '/sales', { pointOfSaleId: pos.id, customerId: cli.id, paymentTerm: 'CUENTA_CORRIENTE', lines: [line(pn, '4')] })); expect(await stock(pn)).toBe(6);
+    ok(await admin('POST', `/sales/${s2.id}/cancel`, { reason: 'Todo junto', lines: [{ lineId: s2.lines[0]?.id ?? ok(await admin('GET', `/sales/${s2.id}`)).lines[0].id, quantity: '4' }] }));
+    expect(ok(await admin('GET', `/sales/${s2.id}`)).status).toBe('ANULADA'); expect(await stock(pn)).toBe(10);
+  });
 });

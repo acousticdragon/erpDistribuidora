@@ -56,3 +56,15 @@ describe('Rutas con varios usuarios', () => {
     expect((ok(await d2('GET', `/runs/${rep1.id}`)) as any).id).toBe(rep1.id);
   });
 });
+
+describe('Venta de mostrador: consumidor final y buscador de clientes', () => {
+  it('toda empresa tiene "Consumidor final" y el catálogo trae los preventistas para filtrar', async () => {
+    const roles = ok(await admin('GET', '/users/roles')) as any[]; const b = ok(await admin('GET', '/org/branches'))[0];
+    const prev = ok(await admin('POST', '/users', { username: 'filtro1', fullName: 'Filtro Uno', password: 'clave-larga-123', roleIds: [roles.find((r) => r.name === 'Preventista').id], branchIds: [b.id] }));
+    ok(await admin('POST', '/customers', { tradeName: 'Con preventista', salespersonId: prev.id }));
+    const cat = ok(await admin('GET', '/sync/bootstrap')) as any;
+    expect(cat.customers.filter((x: any) => x.kind === 'CONSUMIDOR_FINAL')).toHaveLength(1);
+    expect(cat.sellers.map((x: any) => x.id)).toContain(prev.id); expect(cat.customers.find((x: any) => x.name === 'Con preventista').salespersonId).toBe(prev.id);
+    expect((ok(await admin('GET', '/sync/bootstrap')) as any).customers.filter((x: any) => x.kind === 'CONSUMIDOR_FINAL')).toHaveLength(1); // no se duplica
+  });
+});

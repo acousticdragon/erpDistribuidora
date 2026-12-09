@@ -5,7 +5,7 @@ import { Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsIn, IsObject, IsOptional, IsString, Length, ValidateNested } from 'class-validator';
 import { and, desc, eq, gte, inArray, or } from 'drizzle-orm';
 import { DB, Db } from '../db/db';
-import { branches, companies, companyRevisions, customers, pointsOfSale, visits } from '../db/schema';
+import { branches, companies, companyRevisions, customers, pointsOfSale, users, visits } from '../db/schema';
 import { branchScope, NIL } from '../common/scope';
 import { Actor, CurrentActor, Requires, can } from '../common/context';
 import { onMyRoute, routeCustomerIds } from '../common/portfolio';
@@ -63,13 +63,18 @@ class SyncController {
   @Get('sync/bootstrap') @Requires('ventas.crear')
   async bootstrap(@CurrentActor() a: Actor) {
     const prods = await this.db.select({ id: products.id, code: products.code, name: products.name, barcode: products.barcode, price: products.price, vatRate: products.vatRate, soldByWeight: products.soldByWeight, scalePlu: products.scalePlu }).from(products).where(and(eq(products.companyId, a.companyId), eq(products.active, true)));
+    // Toda empresa tiene un "Consumidor final" para la venta en puerta; si falta, se crea la primera vez.
+    const [cf] = await this.db.select({ id: customers.id }).from(customers).where(and(eq(customers.companyId, a.companyId), eq(customers.kind, 'CONSUMIDOR_FINAL')));
+    if (!cf) await this.db.insert(customers).values({ companyId: a.companyId, code: 'CF', kind: 'CONSUMIDOR_FINAL', tradeName: 'Consumidor final' }).onConflictDoNothing();
     const mine = ownPortfolio(a) ? await routeCustomerIds(this.db, a) : [];
-    const cs = await this.db.select({ id: customers.id, code: customers.code, name: customers.tradeName, kind: customers.kind, priceListId: customers.priceListId, address: customers.address, lat: customers.lat, lng: customers.lng, creditLimit: customers.creditLimit, creditBlocked: customers.creditBlocked }).from(customers)
+    const cs = await this.db.select({ id: customers.id, code: customers.code, name: customers.tradeName, kind: customers.kind, salespersonId: customers.salespersonId, priceListId: customers.priceListId, address: customers.address, lat: customers.lat, lng: customers.lng, creditLimit: customers.creditLimit, creditBlocked: customers.creditBlocked }).from(customers)
       .where(and(eq(customers.companyId, a.companyId), eq(customers.active, true), ...(ownPortfolio(a) ? [or(eq(customers.salespersonId, a.id), inArray(customers.id, mine.length ? mine : [NIL]))!] : [])));
+    const sIds = [...new Set(cs.map((c) => c.salespersonId).filter(Boolean))] as string[];
+    const sellers = sIds.length ? await this.db.select({ id: users.id, name: users.fullName }).from(users).where(inArray(users.id, sIds)) : [];
     const lists = [...new Set(cs.map((c) => c.priceListId).filter(Boolean))] as string[]; const items = lists.length ? await this.db.select().from(priceListItems).where(inArray(priceListItems.priceListId, lists)) : [];
     const company = await this.db.select().from(companies).where(eq(companies.id, a.companyId));
     const sc = branchScope(a); const pos = await this.db.select({ id: pointsOfSale.id, name: pointsOfSale.name, branchId: pointsOfSale.branchId }).from(pointsOfSale).innerJoin(branches, eq(branches.id, pointsOfSale.branchId)).where(and(eq(branches.companyId, a.companyId), eq(pointsOfSale.active, true), ...(sc ? [inArray(pointsOfSale.branchId, sc.length ? sc : [NIL])] : [])));
-    return { pointsOfSale: pos, generatedAt: new Date().toISOString(), validHours: company[0].offlinePriceHours, products: prods, customers: cs, priceListItems: items };
+    return { pointsOfSale: pos, sellers, generatedAt: new Date().toISOString(), validHours: company[0].offlinePriceHours, products: prods, customers: cs, priceListItems: items };
   }
 }
 @Module({ imports: [SalesModule, LogisticsModule, TrackingModule], controllers: [SyncController], providers: [{ provide: APP_INTERCEPTOR, useClass: MutationInterceptor }] }) export class SyncModule {}

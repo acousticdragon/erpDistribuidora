@@ -428,12 +428,13 @@ async function showMap(run) {
   const box = document.getElementById('map');
   try { await loadLeaflet(); } catch (e) { box.textContent = e.message + '. Volvé a intentarlo cuando tengas señal.'; return; }
   if (!document.getElementById('map')) return; box.textContent = ''; box.style.display = 'block'; box.style.padding = '0';
-  const pts = run.stops.filter((s) => s.lat && s.lng);
+  // Número = lugar real en la ruta; si el cliente no tiene ubicación, se usa donde se levantó su pedido.
+  const pts = run.stops.map((s, i) => ({ s, i, la: s.lat ?? s.orderLat, ln: s.lng ?? s.orderLng })).filter((o) => o.la && o.ln);
   const L = window.L, m = (mapObj = L.map('map', { zoomControl: true, attributionControl: true }));
   let terr = 0; const tl = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap', referrerPolicy: 'origin' }).addTo(m);
   tl.on('tileerror', () => { if (++terr === 6) { const n = document.getElementById('mn'); if (n) n.textContent = 'No se están cargando las imágenes del mapa: revisá la señal. Los puntos de los clientes se ven igual.'; } });
   const col = (s) => (s.status === 'ENTREGADA' || s.status === 'PEDIDO' ? '#34d399' : s.status === 'NO_ENTREGADA' || s.status === 'CERRADO' ? '#f87171' : s.hasOrder ? '#34d399' : '#fbbf24');
-  const b = []; pts.forEach((s, i) => { const ll = [Number(s.lat), Number(s.lng)]; b.push(ll); L.circleMarker(ll, { radius: 11, color: '#000', weight: 2, fillColor: col(s), fillOpacity: 0.95 }).addTo(m).bindPopup(`<b>${i + 1}. ${esc(s.customer)}</b><br>${esc(s.address || '')}<br><a href="https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lng}" target="_blank" rel="noreferrer">Cómo llegar</a>`); });
+  const b = []; pts.forEach(({ s, i, la, ln }) => { const ll = [Number(la), Number(ln)]; b.push(ll); L.circleMarker(ll, { radius: 11, color: '#000', weight: 2, fillColor: col(s), fillOpacity: 0.95 }).addTo(m).bindPopup(`<b>${i + 1}. ${esc(s.customer)}</b><br>${esc(s.address || '')}<br><a href="https://www.google.com/maps/dir/?api=1&destination=${la},${ln}" target="_blank" rel="noreferrer">Cómo llegar</a>`); });
   // Dónde se levantó cada pedido de hoy (puntos celestes). El preventista ve los suyos; el administrador, todos.
   let nOrd = 0; try { const os = await api('GET', '/sales/map?date=' + today()); os.forEach((o) => { const ll = [o.lat, o.lng]; b.push(ll); nOrd++; L.circleMarker(ll, { radius: 7, color: '#fff', weight: 2, fillColor: '#38bdf8', fillOpacity: 1 }).addTo(m).bindPopup(`<b>Pedido #${o.number}</b><br>${esc(o.customer)}<br>Lo levantó ${esc(o.seller)}<br>${money(o.total)}`); }); } catch { /* sin señal: se ve el resto */ }
   if (b.length) m.fitBounds(b, { padding: [30, 30], maxZoom: 16 }); else m.setView([-34.6, -58.4], 11);
