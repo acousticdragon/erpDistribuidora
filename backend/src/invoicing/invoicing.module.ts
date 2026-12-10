@@ -1,3 +1,4 @@
+import { isUnique } from '../common/scope';
 import { BadRequestException, Body, ConflictException, Controller, Get, HttpCode, Inject, Injectable, Module, NotFoundException, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import { Type } from 'class-transformer';
 import { ArrayMinSize, IsArray, IsIn, IsNumberString, IsOptional, IsString, IsUUID, Length, Matches, ValidateNested } from 'class-validator';
@@ -55,7 +56,7 @@ export class InvoicingService {
         await this.audit.log(tx, a, { action: 'COMPROBANTE_CARGAR', entity: 'fiscal_voucher', entityId: v.id, after: { type: b.type, number: `${b.pointOfSale}-${b.number}`, total: v.total } });
         return v;
       });
-    } catch (e: any) { if (String(e?.message ?? '').includes('vouchers_unique') || e?.code === '23505') throw new ConflictException('Ese comprobante ya está cargado'); throw e; }
+    } catch (e: any) { if (isUnique(e)) throw new ConflictException('Ese comprobante ya está cargado'); throw e; }
   }
   async void(a: Actor, id: string, reason: string) {
     const [v] = await this.db.select().from(fiscalVouchers).where(and(eq(fiscalVouchers.id, id), eq(fiscalVouchers.companyId, a.companyId))); if (!v) throw new NotFoundException('Comprobante inexistente');

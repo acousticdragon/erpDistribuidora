@@ -1,3 +1,4 @@
+import { isUnique } from '../common/scope';
 import { BadRequestException, Body, ConflictException, Controller, Get, HttpCode, Inject, Injectable, Module, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsNumberString, IsOptional, IsString, IsUUID, Length, Matches } from 'class-validator';
 import { SQL, and, asc, desc, eq, gte, inArray, lte, ne, sql } from 'drizzle-orm';
@@ -199,7 +200,7 @@ class TreasuryController {
 
   @Get('expense-categories') @Requires('gastos.ver') cats(@CurrentActor() a: Actor) { return this.svc.ensureCategories(a); }
   @Post('expense-categories') @Requires('gastos.registrar')
-  async createCat(@CurrentActor() a: Actor, @Body() b: CategoryDto) { try { const [r] = await this.db.insert(expenseCategories).values({ companyId: a.companyId, name: b.name, group: b.group ?? 'administracion' }).returning(); return r; } catch (e: any) { if (e?.code === '23505' || String(e?.message).includes('exp_cat_unique')) throw new ConflictException('Ya existe esa categoría'); throw e; } }
+  async createCat(@CurrentActor() a: Actor, @Body() b: CategoryDto) { try { const [r] = await this.db.insert(expenseCategories).values({ companyId: a.companyId, name: b.name, group: b.group ?? 'administracion' }).returning(); return r; } catch (e: any) { if (isUnique(e)) throw new ConflictException('Ya existe esa categoría'); throw e; } }
   @Get('expenses') @Requires('gastos.ver')
   async expenseList(@CurrentActor() a: Actor, @Query('status') status?: string, @Query('from') from?: string, @Query('to') to?: string) { const c: SQL[] = [eq(expenses.companyId, a.companyId)]; if (status) c.push(eq(expenses.status, status)); if (from) c.push(gte(expenses.date, from)); if (to) c.push(lte(expenses.date, to)); return this.db.select({ e: expenses, category: expenseCategories.name }).from(expenses).innerJoin(expenseCategories, eq(expenseCategories.id, expenses.categoryId)).where(and(...c)).orderBy(desc(expenses.date)).limit(500).then((r) => r.map((x) => ({ ...x.e, category: x.category }))); }
   @Post('expenses') @Requires('gastos.registrar') expense(@CurrentActor() a: Actor, @Body() b: ExpenseDto) { return this.svc.expenseCreate(a, b); }

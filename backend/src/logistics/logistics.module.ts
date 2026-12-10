@@ -10,7 +10,7 @@ import { Geo, TrackingModule, TrackingService } from '../tracking/tracking.modul
 import { AuditService } from '../audit/audit.service';
 import { Actor, CurrentActor, Requires, can } from '../common/context';
 import { todayAR } from '../common/money';
-import { NIL } from '../common/scope';
+import { NIL, isUnique } from '../common/scope';
 import { AccountsModule, AccountsService } from '../accounts/accounts.module';
 import { SalesModule, SalesService } from '../sales/sales.module';
 import Decimal from 'decimal.js';
@@ -134,7 +134,7 @@ export class LogisticsService {
       const wanted: (string | null)[] = r.kind === 'PREVENTA' ? (us.length ? us : [null]) : [us[0] ?? null];
       for (const u of wanted) {
         const ex = r.kind === 'PREVENTA' ? exs.find((x) => (x.driverId ?? null) === u) : exs[0];
-        if (!ex) { try { await this.buildRun(a, r, date, u); created++; } catch (e: any) { if (!(e?.code === '23505' || String(e?.message).includes('runs_route_date'))) throw e; } }
+        if (!ex) { try { await this.buildRun(a, r, date, u); created++; } catch (e: any) { if (!isUnique(e)) throw e; } }
         else if (ex.status !== 'CERRADA') { await this.refreshRun(a, ex.id); refreshed++; }
       }
     }
@@ -205,7 +205,7 @@ export class LogisticsService {
     if (date < hoy) throw new ConflictException('La fecha ya pasó');
     if (b.addToRoute) { const [p] = await this.db.select({ n: sql<number>`coalesce(max(${routeCustomers.position}),0)::int` }).from(routeCustomers).where(eq(routeCustomers.routeId, route.id)); await this.db.insert(routeCustomers).values({ routeId: route.id, customerId: c.id, position: p.n + 1 }).onConflictDoNothing(); }
     let [run] = await this.db.select().from(deliveryRuns).where(and(eq(deliveryRuns.routeId, route.id), eq(deliveryRuns.date, date)));
-    if (!run) { try { await this.buildRun(a, route, date); } catch (e: any) { if (!(e?.code === '23505' || String(e?.message).includes('runs_route_date'))) throw e; } [run] = await this.db.select().from(deliveryRuns).where(and(eq(deliveryRuns.routeId, route.id), eq(deliveryRuns.date, date))); }
+    if (!run) { try { await this.buildRun(a, route, date); } catch (e: any) { if (!isUnique(e)) throw e; } [run] = await this.db.select().from(deliveryRuns).where(and(eq(deliveryRuns.routeId, route.id), eq(deliveryRuns.date, date))); }
     if (!run) throw new ConflictException('No se pudo armar la jornada');
     if (run.status === 'CERRADA') throw new ConflictException('La jornada de esa fecha ya está cerrada: elegí otra fecha');
     const [ex] = await this.db.select().from(runStops).where(and(eq(runStops.saleId, saleId), eq(runStops.runId, run.id), inArray(runStops.status, ['PENDIENTE', 'PARCIAL', 'ENTREGADA'])));
@@ -403,7 +403,7 @@ class LogisticsController {
   async createRoute(@CurrentActor() a: Actor, @Body() b: RouteDto) {
     const uids = [...new Set(b.userIds ?? (b.defaultUserId ? [b.defaultUserId] : []))]; await this.svc.checkUsers(a, uids);
     try { const [r] = await this.db.insert(deliveryRoutes).values({ companyId: a.companyId, code: b.code.toUpperCase(), name: b.name, startTime: b.startTime ?? '07:00', kind: b.kind ?? 'REPARTO', ...(() => { const d = cleanDays(b.weekdays ?? (b.weekday ? [b.weekday] : [])); return { weekdays: d, weekday: d[0] ?? null }; })(), defaultUserId: uids[0] ?? null, userIds: uids.length ? uids : null }).returning(); await this.audit.log(this.db, a, { action: 'RUTA_CREAR', entity: 'delivery_route', entityId: r.id, after: b }); return r; }
-    catch (e: any) { if (e?.code === '23505' || String(e?.message).includes('routes_company_code')) throw new ConflictException('Ya existe una ruta con ese código'); throw e; }
+    catch (e: any) { if (isUnique(e)) throw new ConflictException('Ya existe una ruta con ese código'); throw e; }
   }
   @Patch('delivery-routes/:id') @Requires('logistica.gestionar') async updateRoute(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() b: RouteEditDto) {
     await this.svc.route(a, id); const set: Partial<typeof deliveryRoutes.$inferInsert> = {};
@@ -443,7 +443,7 @@ class LogisticsController {
   @Put('runs/:id/driver') @Requires('logistica.gestionar') async driver(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() b: { driverId?: string | null }) {
     const run = await this.svc.run(a, id); if (run.status === 'CERRADA') throw new ConflictException('La jornada ya está cerrada');
     if (b.driverId) { const [u] = await this.db.select({ id: users.id }).from(users).where(and(eq(users.id, b.driverId), eq(users.companyId, a.companyId))); if (!u) throw new NotFoundException('Usuario inexistente'); }
-    let r: typeof deliveryRuns.$inferSelect; try { [r] = await this.db.update(deliveryRuns).set({ driverId: b.driverId || null }).where(eq(deliveryRuns.id, id)).returning(); } catch (e: any) { if (e?.code === '23505' || String(e?.message).includes('runs_route_date')) throw new ConflictException('Esa persona ya tiene una jornada de esta ruta para ese día'); throw e; } await this.audit.log(this.db, a, { action: 'JORNADA_ASIGNAR', entity: 'delivery_run', entityId: id, after: { driverId: b.driverId || null } }); return r;
+    let r: typeof deliveryRuns.$inferSelect; try { [r] = await this.db.update(deliveryRuns).set({ driverId: b.driverId || null }).where(eq(deliveryRuns.id, id)).returning(); } catch (e: any) { if (isUnique(e)) throw new ConflictException('Esa persona ya tiene una jornada de esta ruta para ese día'); throw e; } await this.audit.log(this.db, a, { action: 'JORNADA_ASIGNAR', entity: 'delivery_run', entityId: id, after: { driverId: b.driverId || null } }); return r;
   }
   @Post('runs/:id/start') @HttpCode(200) @Requires('logistica.ver') start(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() g: GeoDto) { return this.svc.startRun(a, id, g); }
   @Post('runs/:id/close') @HttpCode(200) @Requires('logistica.ver') close(@CurrentActor() a: Actor, @Param('id', ParseUUIDPipe) id: string, @Body() g: GeoDto) { return this.svc.closeRun(a, id, g); }

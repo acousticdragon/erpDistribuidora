@@ -3,7 +3,7 @@ WORKDIR /app
 COPY package.json ./
 COPY backend/package*.json backend/
 COPY web/package*.json web/
-RUN npm --prefix backend ci && (npm --prefix web ci || npm --prefix web install)
+RUN (npm --prefix backend ci || npm --prefix backend install --no-audit --no-fund) && (npm --prefix web ci || npm --prefix web install)
 COPY . .
 RUN npm run build
 
@@ -12,7 +12,7 @@ WORKDIR /app
 ENV NODE_ENV=production PORT=3000 WEB_DIST=/app/web/dist
 RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client && rm -rf /var/lib/apt/lists/*
 COPY --from=build /app/backend/package*.json backend/
-RUN npm --prefix backend ci --omit=dev
+RUN (npm --prefix backend ci --omit=dev || npm --prefix backend install --omit=dev --no-audit --no-fund)
 COPY --from=build /app/backend/dist backend/dist
 COPY --from=build /app/backend/drizzle backend/drizzle
 COPY --from=build /app/backend/src backend/src

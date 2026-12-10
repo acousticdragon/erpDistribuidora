@@ -1,3 +1,4 @@
+import { isUnique } from '../common/scope';
 import { BadRequestException, Body, ConflictException, Controller, Get, HttpCode, Inject, Injectable, Module, NotFoundException, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import { Type } from 'class-transformer';
 import { ArrayMinSize, IsArray, IsIn, IsNumberString, IsOptional, IsString, IsUUID, Length, Matches, ValidateNested } from 'class-validator';
@@ -142,7 +143,7 @@ class AccountingController {
   @Post('accounts') @Requires('contabilidad.gestionar')
   async createAccount(@CurrentActor() a: Actor, @Body() b: AccountDto) {
     await this.svc.ensureChart(a.companyId); if (b.parentId) { const [p] = await this.db.select().from(chartAccounts).where(and(eq(chartAccounts.id, b.parentId), eq(chartAccounts.companyId, a.companyId))); if (!p) throw new NotFoundException('Cuenta madre inexistente'); if (p.type !== b.type) throw new BadRequestException('La cuenta tiene que ser del mismo tipo que su cuenta madre'); }
-    try { const [r] = await this.db.insert(chartAccounts).values({ companyId: a.companyId, code: b.code, name: b.name, type: b.type, parentId: b.parentId }).returning(); return r; } catch (e: any) { if (e?.code === '23505' || String(e?.message).includes('chart_unique')) throw new ConflictException('Ya existe una cuenta con ese código'); throw e; }
+    try { const [r] = await this.db.insert(chartAccounts).values({ companyId: a.companyId, code: b.code, name: b.name, type: b.type, parentId: b.parentId }).returning(); return r; } catch (e: any) { if (isUnique(e)) throw new ConflictException('Ya existe una cuenta con ese código'); throw e; }
   }
   @Get('journal') @Requires('contabilidad.ver')
   async journal(@CurrentActor() a: Actor, @Query('from') from?: string, @Query('to') to?: string, @Query('sourceType') sourceType?: string, @Query('limit') limit = '100') {
