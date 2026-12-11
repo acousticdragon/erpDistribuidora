@@ -1,4 +1,5 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { Icon } from './icons';
 import { ApiError } from './api';
 
 import { onSync } from './syncbus';
@@ -36,20 +37,20 @@ export function useAction() { const toast = useToast(); const ask = useConfirm()
   const run = async <T,>(f: () => Promise<T>, okMsg?: string, confirm?: ConfirmOpts): Promise<T | undefined> => { if (confirm && !(await ask(confirm))) return undefined; setBusy(true); try { const r = await f(); if (okMsg) toast(okMsg); return r; } catch (e: any) { toast(e instanceof ApiError || e instanceof Error ? e.message : 'Error', 'err'); return undefined; } finally { setBusy(false); } };
   return { run, busy };
 }
-export const Page = ({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) => <section className="page"><header className="page-h"><h1>{title}</h1><div className="row">{actions}</div></header>{children}</section>;
+export const Page = ({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) => <section className="page"><header className="page-h"><h1>{title}</h1><span className="grow" /><div className="row">{actions}</div></header>{children}</section>;
 export const Card = ({ title, children, right }: { title?: string; children: ReactNode; right?: ReactNode }) => <div className="card">{(title || right) && <div className="card-h"><h2>{title}</h2>{right}</div>}{children}</div>;
 export const Btn = ({ kind = 'primary', ...p }: React.ButtonHTMLAttributes<HTMLButtonElement> & { kind?: 'primary' | 'ghost' | 'danger' }) => <button {...p} className={`btn ${kind} ${p.className ?? ''}`} />;
 export const Field = ({ label, children, hint, error }: { label: string; children: ReactNode; hint?: string; error?: string }) => <label className={`field ${error ? 'bad' : ''}`}><span>{label}</span>{children}{error ? <small className="err">{error}</small> : hint && <small>{hint}</small>}</label>;
 export const Loading = ({ error, loading }: { error?: string | null; loading?: boolean }) => error ? <div className="alert err">{error}</div> : loading ? <div className="muted pad">Cargando…</div> : null;
-export const Empty = ({ children }: { children: ReactNode }) => <div className="empty"><span aria-hidden>○</span>{children}</div>;
+export const Empty = ({ children, hint }: { children: ReactNode; hint?: string }) => <div className="empty"><i aria-hidden><Icon n="vacio" size={26} /></i><b>{children}</b>{hint && <span>{hint}</span>}</div>;
 export const Badge = ({ children, tone = 'gray' }: { children: ReactNode; tone?: 'gray' | 'green' | 'red' | 'amber' | 'blue' }) => <span className={`badge ${tone}`}>{children}</span>;
-export function Table<T>({ rows, cols, empty = 'Sin datos', onRow }: { rows: T[]; cols: { h: string; r: (x: T) => ReactNode; right?: boolean }[]; empty?: string; onRow?: (x: T) => void }) {
-  if (!rows.length) return <Empty>{empty}</Empty>;
+export function Table<T>({ rows, cols, empty = 'No hay resultados', onRow }: { rows: T[]; cols: { h: string; r: (x: T) => ReactNode; right?: boolean }[]; empty?: string; onRow?: (x: T) => void }) {
+  if (!rows.length) return <Empty hint={empty === 'No hay resultados' ? 'Probá cambiar los filtros o la búsqueda.' : undefined}>{empty}</Empty>;
   return <div className="tbl-wrap"><table className="tbl"><thead><tr>{cols.map((c, i) => <th key={i} className={c.right ? 'r' : ''}>{c.h}</th>)}</tr></thead><tbody>{rows.map((x, i) => <tr key={i} onClick={onRow ? () => onRow(x) : undefined} className={onRow ? 'click' : ''}>{cols.map((c, j) => <td key={j} className={c.right ? 'r' : ''}>{c.r(x)}</td>)}</tr>)}</tbody></table></div>;
 }
 export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   useEffect(() => { const f = (e: KeyboardEvent) => e.key === 'Escape' && onClose(); window.addEventListener('keydown', f); return () => window.removeEventListener('keydown', f); }, [onClose]);
-  return <div className="modal-bg" onMouseDown={(e) => e.target === e.currentTarget && onClose()}><div className="modal" role="dialog" aria-modal="true"><div className="card-h"><h2>{title}</h2><button className="x" onClick={onClose} aria-label="Cerrar">×</button></div>{children}</div></div>;
+  return <div className="modal-bg" onMouseDown={(e) => e.target === e.currentTarget && onClose()}><div className="modal" role="dialog" aria-modal="true"><div className="card-h"><h2>{title}</h2><button className="x" onClick={onClose} aria-label="Cerrar"><Icon n="cerrar" size={18} /></button></div>{children}</div></div>;
 }
 export const Tabs = ({ tabs, value, onChange }: { tabs: [string, string][]; value: string; onChange: (v: string) => void }) => <div className="tabs">{tabs.map(([k, l]) => <button key={k} className={k === value ? 'on' : ''} onClick={() => onChange(k)}>{l}</button>)}</div>;
 export const Stat = ({ label, value, tone }: { label: string; value: ReactNode; tone?: string }) => <div className={`stat ${tone ?? ''}`}><small>{label}</small><b>{value}</b></div>;

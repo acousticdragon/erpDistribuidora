@@ -40,7 +40,7 @@ const ROUTES: { icon: string; path: string; label: string; perm: string[]; el: (
   { icon: 'clientes', path: 'clientes', label: 'Clientes', perm: ['clientes.ver'], el: Customers, group: 'Gestión' },
   { icon: 'productos', path: 'productos', label: 'Productos', perm: ['productos.ver'], el: Products, group: 'Gestión' },
   { icon: 'stock', path: 'stock', label: 'Stock y lotes', perm: ['inventario.ver'], el: Stock, group: 'Gestión' },
-  { icon: 'compras', path: 'compras', label: 'Compras y proveedores', perm: ['compras.ver', 'proveedores.ver'], el: Purchases, group: 'Gestión' },
+  { icon: 'compras', path: 'compras', label: 'Compras', perm: ['compras.ver', 'proveedores.ver'], el: Purchases, group: 'Gestión' },
   { icon: 'logistica', path: 'logistica', label: 'Logística', perm: ['logistica.gestionar'], el: Logistics, group: 'Gestión' },
   { icon: 'facturacion', path: 'facturacion', label: 'Facturación', perm: ['facturacion.ver'], el: Invoicing, group: 'Finanzas' },
   { icon: 'tesoreria', path: 'tesoreria', label: 'Tesorería', perm: ['tesoreria.ver'], el: Treasury, group: 'Finanzas' },
@@ -59,7 +59,7 @@ function Login({ onLogin }: { onLogin: (m: Me) => void }) {
   const [u, setU] = useState(''); const [p, setP] = useState(''); const { run, busy } = useAction(); const [rec, setRec] = useState<any>(null); const [local, setLocal] = useState(false); const [isLocal, setIsLocal] = useState(false);
   useEffect(() => { get('/auth/local/status').then((r: any) => setIsLocal(!!r?.available)).catch(() => {}); }, []);
   const submit = async (e: React.FormEvent) => { e.preventDefault(); const r = await run(() => post('/auth/login', { username: u, password: p })); if (r) { setToken(r.token); const m = await get('/auth/me'); setOutboxUser(m.id); await ensureCacheOwner(m.id); onLogin(m); } };
-  return <div className="login"><form className="card login-card" onSubmit={submit}><h1>ERP Distribuidora</h1><p className="muted">Ingresá con tu usuario</p>
+  return <div className="login"><form className="card login-card" onSubmit={submit}><svg viewBox="0 0 24 24" width="40" height="40" aria-hidden style={{ marginBottom: 10 }}><rect x="1" y="1" width="22" height="22" rx="7" fill="#12766b" /><path d="M12 5.5 6 8.8v6.4l6 3.3 6-3.3V8.8zM6 8.8l6 3.3 6-3.3M12 12.1v6.4" fill="none" stroke="#fff" strokeWidth="1.5" strokeLinejoin="round" /></svg><h1>ERP Distribuidora</h1><p className="muted">Ingresá con tu usuario</p>
     <Field label="Usuario"><input value={u} onChange={(e) => setU(e.target.value)} autoFocus autoCapitalize="none" autoComplete="username" /></Field>
     <Field label="Contraseña"><PasswordInput value={p} onChange={(e) => setP(e.target.value)} autoComplete="current-password" /></Field><Btn disabled={busy || !u || !p}>{busy ? 'Ingresando…' : 'Ingresar'}</Btn><p className="muted" style={{ marginTop: 10 }}><a href="#" onClick={(e) => { e.preventDefault(); if (isLocal) setLocal(true); else setRec({ username: u, step: 1 }); }}>{isLocal ? 'Restablecer contraseña o usuario' : 'Olvidé mi contraseña'}</a></p></form>
     {local && <LocalRecovery initialUser={u} onClose={() => setLocal(false)} onDone={(name, pass) => { setU(name); if (pass) setP(pass); setLocal(false); }} />}
@@ -84,9 +84,9 @@ function Shell({ me, logout }: { me: Me; logout: () => void }) {
   if (!cur) return <div className="pad">Tu usuario no tiene pantallas habilitadas. Pedile acceso al administrador. <Btn kind="ghost" onClick={logout}>Salir</Btn></div>;
   const groups = [...new Set(allowed.map((r) => r.group))]; const Page = h.startsWith('pendientes') ? Outbox : cur.el;
   return <SessionCtx.Provider value={{ me, can, logout }}><div className="shell">
-    <header className="top"><button className="menu" onClick={() => setOpen(!open)} aria-label="Menú">☰</button><b className="brand">ERP</b>
+    <header className="top"><button className="menu" onClick={() => setOpen(!open)} aria-label="Menú"><Icon n="menu" size={22} /></button><span className="brand"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden><rect x="2" y="2" width="20" height="20" rx="6" fill="#fff" fillOpacity=".14" /><path d="M12 6 6.5 9v6L12 18l5.5-3V9zM6.5 9 12 12l5.5-3M12 12v6" fill="none" stroke="#fff" strokeWidth="1.6" strokeLinejoin="round" /></svg><b>ERP</b></span>
       <span className={`pill ${online ? 'on' : 'off'}`} title={syncAt ? `Sincronizado a las ${syncAt.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}` : 'Sincronizando…'}>{online ? 'En línea' : 'Sin conexión'}</span>
-      {pending > 0 && <a className="pill warn" href="#/pendientes">{pending} pendiente{pending > 1 ? 's' : ''} de enviar</a>}<span className="grow" /><span className="who">{me.fullName}</span><Btn kind="ghost" onClick={leave}>Salir</Btn></header>
+      {pending > 0 && <a className="pill warn" href="#/pendientes">{pending} pendiente{pending > 1 ? 's' : ''} de enviar</a>}<span className="grow" /><span className="who">{me.fullName}</span><Btn kind="ghost" className="sm out" onClick={leave}><Icon n="salir" size={16} /> Salir</Btn></header>
     <nav className={`side ${open ? 'open' : ''}`} onClick={() => setOpen(false)}>{groups.map((g) => <div key={g}><small>{g}</small>{allowed.filter((r) => r.group === g).map((r) => <a key={r.path} href={`#/${r.path}`} className={r.path === cur.path && !h.startsWith('pendientes') ? 'on' : ''}><i aria-hidden><Icon n={r.icon} /></i>{r.label}</a>)}</div>)}</nav>
     <main><Page /></main></div></SessionCtx.Provider>;
 }

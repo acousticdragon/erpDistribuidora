@@ -21,6 +21,10 @@ const P: Record<string, ReactNode> = {
   contabilidad: <path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11" />,
   reportes: <path d="M3 21h18M6 21v-8M12 21V4M18 21v-12" />,
   alertas: <path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15zM10 21h4" />,
+  cerrar: <path d="M6 6l12 12M18 6 6 18" />,
+  vacio: <><path d="M3 13l3-8h12l3 8v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z" /><path d="M3 13h5l1 2.5h6l1-2.5h5" /></>,
+  menu: <path d="M4 7h16M4 12h16M4 17h16" />,
+  salir: <path d="M10 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h5M15 8l4 4-4 4M19 12H9" />,
   admin: <><path d="M4 7h10M18 7h2M4 17h2M10 17h10" /><circle cx="16" cy="7" r="2" /><circle cx="8" cy="17" r="2" /></>,
 };
 export const Icon = ({ n, size = 20 }: { n: string; size?: number }) => <svg className="ico" width={size} height={size} viewBox="0 0 24 24" aria-hidden focusable="false">{P[n] ?? P.inicio}</svg>;
