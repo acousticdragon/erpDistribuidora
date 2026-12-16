@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { api, del, get, patch, post, put } from '../api';
 import { Badge, Btn, Card, Empty, Field, Loading, Modal, Page, Stat, Table, Tabs, useAction, useAsync } from '../ui';
 import { dateTime, money, today } from '../format';
-import { EVENT_COLOR, EVENT_LABEL, MapLine, MapMarker, MapView, STATUS_COLOR } from '../MapView';
+import { EVENT_COLOR, EVENT_LABEL, MapLine, MapMarker, MapView, STATUS_COLOR, loadDepot } from '../MapView';
 
 const TONE: any = { PLANIFICADA: 'blue', EN_CURSO: 'amber', CERRADA: 'green', PENDIENTE: 'gray', ENTREGADA: 'green', PARCIAL: 'amber', NO_ENTREGADA: 'red', PEDIDO: 'green', SIN_PEDIDO: 'amber', CERRADO: 'red', AUSENTE: 'red' };
 const dayChips = (sel: number[], onChange: (d: number[]) => void) => <span className="row" style={{ flexWrap: 'wrap', gap: 4 }}>{DAYS.slice(1).map((n, i) => { const d = i + 1, on = sel.includes(d); return <button key={d} type="button" className={`btn sm ${on ? 'primary' : 'ghost'}`} onClick={() => onChange(on ? sel.filter((x) => x !== d) : [...sel, d].sort())}>{n.slice(0, 3)}</button>; })}</span>;
@@ -79,10 +79,23 @@ function RouteCustomers({ route, onClose, onChange }: { route: any; onClose: () 
   const members = new Set(rows.map((r) => r.id)); const [sel, setSel] = useState<string[]>([]); const found = (all.data ?? []).filter((c: any) => c.active !== false && !members.has(c.id) && `${c.tradeName} ${c.code ?? ''} ${c.address ?? ''}`.toLowerCase().includes(q.toLowerCase())).slice(0, 60);
   const reorder = (i: number, d: number) => { const ids = rows.map((r) => r.id); const j = i + d; if (j < 0 || j >= ids.length) return; [ids[i], ids[j]] = [ids[j], ids[i]]; run(async () => { await put(`/delivery-routes/${route.id}/customers/order`, { customerIds: ids }); list.reload(); }); };
   const withOrder = rows.filter((r) => r.hasOrder).length;
+  const [depot, setDepot] = useState<[number, number] | null>(null); useEffect(() => { loadDepot().then(setDepot); }, []);
+  const located = rows.filter((r) => r.lat && r.lng);
+  const markers: MapMarker[] = useMemo(() => [...rows.map((r, i) => ({ r, i })).filter((o) => o.r.lat && o.r.lng).map(({ r, i }) => ({ lat: Number(r.lat), lng: Number(r.lng), label: String(i + 1), color: r.hasOrder ? '#16a34a' : '#6b7280', title: r.name, popup: `${i + 1}. ${r.name}\n${r.address ?? 'Sin dirección'}\n${r.hasOrder ? 'Con pedido' : 'Sin pedido'}` })), ...(depot ? [{ lat: depot[0], lng: depot[1], label: 'D', shape: 'person' as const, color: '#0f766e', title: 'Depósito', popup: 'Depósito (punto de partida)' }] : [])], [rows, depot]);
+  // Ordena por cercanía: arranca desde el depósito (o el primero ubicado) y va siempre al negocio más cercano; los que no tienen ubicación quedan al final.
+  const nearest = () => {
+    const dist = (a: [number, number], b: [number, number]) => Math.hypot((a[0] - b[0]) * 111, (a[1] - b[1]) * 111 * Math.cos(a[0] * Math.PI / 180));
+    const left = rows.filter((r) => r.lat && r.lng); const out: any[] = []; let cur: [number, number] | null = depot;
+    while (left.length) { let bi = 0; if (cur) { let bd = Infinity; left.forEach((r, i) => { const d = dist(cur!, [Number(r.lat), Number(r.lng)]); if (d < bd) { bd = d; bi = i; } }); } const [n] = left.splice(bi, 1); out.push(n); cur = [Number(n.lat), Number(n.lng)]; }
+    const ids = [...out, ...rows.filter((r) => !(r.lat && r.lng))].map((r) => r.id);
+    run(async () => { await put(`/delivery-routes/${route.id}/customers/order`, { customerIds: ids }); list.reload(); }, 'Ordenados por cercanía');
+  };
   return <Modal title={`Clientes de la ruta · ${route.name}`} onClose={onClose}>
     <p className="muted">Son los negocios que se visitan {(route.weekdays?.length ? route.weekdays : route.weekday ? [route.weekday] : []).length ? `todos los ${(route.weekdays?.length ? route.weekdays : [route.weekday]).map((d: number) => DAYS[d].toLowerCase()).join(' y ')}` : 'en esta ruta'}. Si sumás o sacás uno, la próxima jornada ya sale con el cambio. Para marcar dónde queda cada negocio, entrá a Clientes → Datos.</p>
     <div className="row" style={{ marginBottom: 8 }}><Field label="Ver pedidos de la fecha"><input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field><Badge tone="blue">{withOrder} con pedido · {rows.length - withOrder} sin pedido</Badge></div>
     <Loading loading={list.loading} error={list.error} />
+    {rows.length > 0 && <div style={{ marginBottom: 10 }}>{located.length ? <MapView markers={markers} height={260} fitKey={`${route.id}:${rows.length}`} /> : <p className="muted">Ningún cliente de esta ruta tiene ubicación todavía, así que no hay mapa. Marcala en Clientes → Datos.</p>}
+      <div className="row" style={{ marginTop: 6 }}><Badge tone={located.length === rows.length ? 'green' : 'amber'}>{located.length} de {rows.length} ubicados</Badge>{located.length > 1 && <Btn kind="ghost" className="sm" disabled={busy} onClick={nearest}>Ordenar por cercanía{depot ? ' al depósito' : ''}</Btn>}<span className="muted">Los números del mapa son el orden de visita.</span></div></div>}
     <Table rows={rows} empty="Todavía no hay clientes en esta ruta." cols={[{ h: '#', r: (r: any) => rows.indexOf(r) + 1 }, { h: 'Cliente', r: (r: any) => <>{r.name}<div className="muted">{r.address ?? 'Sin dirección'}{!r.lat ? ' · sin ubicación en el mapa' : ''}</div></> }, { h: 'Pedido', r: (r: any) => r.hasOrder ? <Badge tone="green">Con pedido{r.orders > 1 ? ` (${r.orders})` : ''}</Badge> : <Badge tone="gray">Sin pedido</Badge> },
       { h: '', r: (r: any) => { const i = rows.indexOf(r); return <span className="row"><Btn kind="ghost" className="sm" disabled={busy || i === 0} onClick={() => reorder(i, -1)}>↑</Btn><Btn kind="ghost" className="sm" disabled={busy || i === rows.length - 1} onClick={() => reorder(i, 1)}>↓</Btn><Btn kind="danger" className="sm" disabled={busy} onClick={() => run(async () => { await del(`/delivery-routes/${route.id}/customers/${r.id}`); list.reload(); onChange(); }, 'Sacado de la ruta')}>Sacar</Btn></span>; } }]} />
     <h4 style={{ margin: '14px 0 2px' }}>Sumar clientes a esta ruta</h4><p className="muted" style={{ margin: '0 0 6px' }}>1) Buscá o tildá los clientes. 2) Tocá “Sumar a la ruta”. Los que ya están en la ruta no aparecen en esta lista.</p>

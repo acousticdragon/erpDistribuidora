@@ -369,14 +369,14 @@ function custSheet() {
 }
 // ---------- hojas: visita sin pedido / resolver entrega ----------
 function customerSheet() {
-  app.innerHTML = head('Nuevo cliente', '<button class="s z" data-s="x">Volver</button>') + `<div class="c"><label>Nombre del negocio *</label><input id="cn" autocomplete="off"><label>Dirección</label><input id="ca"><label>Teléfono</label><input id="cp" inputmode="tel"><label>CUIT (si no lo tenés, queda como provisorio)</label><input id="cc" inputmode="numeric"><p class="m">Se toma tu ubicación actual como ubicación del negocio. El código lo asigna el sistema solo.</p><div style="height:8px"></div><button data-s="ok" style="width:100%">Guardar cliente</button></div>`;
+  app.innerHTML = head('Nuevo cliente', '<button class="s z" data-s="x">Volver</button>') + `<div class="c"><label>Nombre del negocio *</label><input id="cn" autocomplete="off"><label>Dirección</label><input id="ca"><label>Teléfono</label><input id="cp" inputmode="tel"><label>CUIT (si no lo tenés, queda como provisorio)</label><input id="cc" inputmode="numeric"><label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="cg" checked style="width:auto"> Estoy en el negocio: usar mi ubicación</label><p class="m">Si lo cargás desde otro lugar, destildalo: la ubicación se marca después en la web (Clientes → Datos). El código lo asigna el sistema solo.</p><div style="height:8px"></div><button data-s="ok" style="width:100%">Guardar cliente</button></div>`;
   app.querySelectorAll('[data-s]').forEach((el) => { el.onclick = async () => {
     if (el.dataset.s === 'x') { S.sheet = null; return render(); }
     const v = (id) => document.getElementById(id).value.trim(); const name = v('cn'); if (name.length < 2) return toast('Escribí el nombre del negocio', true);
     el.disabled = true;
     try {
       if (!(await askC({ title: 'Crear este cliente', lines: [['Negocio', name], ['Dirección', v('ca') || '—'], ['CUIT', v('cc') || 'Provisorio']], note: 'Queda en tu cartera. El código lo asigna el sistema.', confirm: 'Crear cliente' }))) { el.disabled = false; return; }
-      const g = await mustLocate('Guardar el cliente'); const body = { tradeName: name, ...(v('ca') ? { address: v('ca') } : {}), ...(v('cp') ? { phone: v('cp') } : {}), ...(v('cc') ? { cuit: v('cc') } : {}), ...(g ? { lat: g.lat, lng: g.lng } : {}) };
+      const g = document.getElementById('cg').checked ? await mustLocate('Guardar el cliente') : null; const body = { tradeName: name, ...(v('ca') ? { address: v('ca') } : {}), ...(v('cp') ? { phone: v('cp') } : {}), ...(v('cc') ? { cuit: v('cc') } : {}), ...(g ? { lat: g.lat, lng: g.lng } : {}) };
       const sent = await send('HTTP', { method: 'POST', path: '/customers', body }, `Cliente nuevo: ${name}`); S.sheet = null;
       toast(sent ? 'Cliente creado ✔ (quedó en tu cartera)' : 'Guardado sin señal: se crea y recibe su código al sincronizar'); render(); if (sent) { loadCatalog(); loadCustomers().then(render); }
     } catch (e) { toast(e.message || 'Error', true); el.disabled = false; }

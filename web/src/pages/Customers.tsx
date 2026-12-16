@@ -1,17 +1,18 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { get, patch, post, qs } from '../api';
 import { useSession } from '../session';
 import { Badge, Btn, Card, Field, Loading, Modal, Page, Table, Tabs, useAction, useAsync, useToast } from '../ui';
 import { onOutboxChange, outboxList } from '../offline';
 import { dateTime, money } from '../format';
 import { LocationPicker } from '../LocationPicker';
+import { MapView } from '../MapView';
 export default function Customers() {
-  const { can } = useSession(); const [q, setQ] = useState(''); const [form, setForm] = useState<any>(null); const [sel, setSel] = useState<any>(null); const { run, busy } = useAction(); const list = useAsync(() => get(`/customers${qs({ q })}`), [q]); const toast = useToast();
+  const { can } = useSession(); const [q, setQ] = useState(''); const [form, setForm] = useState<any>(null); const [sel, setSel] = useState<any>(null); const { run, busy } = useAction(); const list = useAsync(() => get(`/customers${qs({ q })}`), [q]); const toast = useToast(); const [view, setView] = useState('lista');
   // Clientes creados sin conexión que todavía no se enviaron: se muestran arriba, sin código (lo asigna el sistema al sincronizar).
   const [wait, setWait] = useState<any[]>([]); useEffect(() => { const u = async () => setWait((await outboxList()).filter((i) => i.kind === 'HTTP' && i.payload.method === 'POST' && i.payload.path === '/customers')); u(); return onOutboxChange(u); }, []);
   return <Page title="Clientes" actions={can('clientes.gestionar') || can('visitas.registrar') ? <Btn onClick={() => setForm({})}>Nuevo cliente</Btn> : undefined}>
-    <Card><Field label="Buscar"><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Nombre, código o CUIT" /></Field><Loading error={list.error} loading={list.loading} />
-      <Table rows={[...wait.map((w) => ({ _w: true, code: 'Pendiente', tradeName: w.payload.body.tradeName, kind: w.payload.body.cuit ? 'NORMAL' : 'PROVISORIO', cuit: w.payload.body.cuit, phone: w.payload.body.phone })), ...(list.data ?? [])]} onRow={(c: any) => !c._w && setSel(c)} cols={[{ h: 'Código', r: (c: any) => c._w ? <Badge tone="amber">Sin enviar</Badge> : c.code }, { h: 'Cliente', r: (c: any) => <>{c.tradeName} {c.kind === 'PROVISORIO' && <Badge tone="amber">Provisorio</Badge>}</> }, { h: 'CUIT', r: (c: any) => c.cuit ?? '—' }, { h: 'Teléfono', r: (c: any) => c.phone ?? '—' }, { h: 'Mapa', r: (c: any) => c._w ? '' : c.lat ? <Badge tone="green">Ubicado</Badge> : <Badge tone="gray">Sin ubicar</Badge> }, { h: 'Saldo', right: true, r: (c: any) => c.balance !== undefined ? money(c.balance) : '' }]} /></Card>
+    <Card><Field label="Buscar"><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Nombre, código o CUIT" /></Field><Loading error={list.error} loading={list.loading} /><Tabs value={view} onChange={setView} tabs={[['lista', 'Lista'], ['mapa', 'Mapa']]} />
+      {view === 'mapa' ? <CustomersMap rows={list.data ?? []} onPick={setSel} /> : <Table rows={[...wait.map((w) => ({ _w: true, code: 'Pendiente', tradeName: w.payload.body.tradeName, kind: w.payload.body.cuit ? 'NORMAL' : 'PROVISORIO', cuit: w.payload.body.cuit, phone: w.payload.body.phone })), ...(list.data ?? [])]} onRow={(c: any) => !c._w && setSel(c)} cols={[{ h: 'Código', r: (c: any) => c._w ? <Badge tone="amber">Sin enviar</Badge> : c.code }, { h: 'Cliente', r: (c: any) => <>{c.tradeName} {c.kind === 'PROVISORIO' && <Badge tone="amber">Provisorio</Badge>}</> }, { h: 'CUIT', r: (c: any) => c.cuit ?? '—' }, { h: 'Teléfono', r: (c: any) => c.phone ?? '—' }, { h: 'Mapa', r: (c: any) => c._w ? '' : c.lat ? <Badge tone="green">Ubicado</Badge> : <Badge tone="gray">Sin ubicar</Badge> }, { h: 'Saldo', right: true, r: (c: any) => c.balance !== undefined ? money(c.balance) : '' }]} />}</Card>
     {form && <Modal title="Nuevo cliente" onClose={() => setForm(null)}><Field label="Nombre comercial"><input value={form.tradeName ?? ''} onChange={(e) => setForm({ ...form, tradeName: e.target.value })} /></Field>
       <Field label="CUIT" hint="Vacío = cliente provisorio (se completa después)"><input value={form.cuit ?? ''} onChange={(e) => setForm({ ...form, cuit: e.target.value })} /></Field><Field label="Teléfono"><input value={form.phone ?? ''} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></Field><Field label="Dirección"><input value={form.address ?? ''} onChange={(e) => setForm({ ...form, address: e.target.value })} /></Field>
       <Field label="Ubicación en el mapa" hint="Opcional: podés marcarla ahora y así lo ubicás antes de que el preventista lo visite."><LocationPicker address={form.address} value={form.lat ? { lat: form.lat, lng: form.lng } : null} onChange={(p) => setForm({ ...form, lat: p?.lat ?? '', lng: p?.lng ?? '' })} /></Field>
@@ -28,4 +29,15 @@ function CustomerDetail({ c, onClose, onChange }: { c: any; onClose: () => void;
     {tab === 'datos' && <><p>CUIT: {c.cuit ?? '—'}<br />Teléfono: {c.phone ?? '—'}</p>{c.kind === 'PROVISORIO' && can('clientes.gestionar') && <div className="inline"><Field label="Completar CUIT"><input value={cuit} onChange={(e) => setCuit(e.target.value)} /></Field><Btn disabled={busy || !cuit} onClick={() => run(async () => { await patch(`/customers/${c.id}`, { cuit }); onChange(); onClose(); }, 'Cliente completado')}>Guardar</Btn></div>}
       {can('clientes.gestionar') ? <><Field label="Dirección"><input value={addr} onChange={(e) => setAddr(e.target.value)} /></Field><Field label="Ubicación en el mapa"><LocationPicker address={addr} value={pt} onChange={setPt} /></Field>
         <Btn disabled={busy || !pt || (pt.lat === (c.lat ?? '') && pt.lng === (c.lng ?? '') && addr === (c.address ?? ''))} onClick={() => run(async () => { await patch(`/customers/${c.id}`, { address: addr || undefined, lat: pt!.lat, lng: pt!.lng }); onChange(); onClose(); }, 'Ubicación guardada')}>Guardar ubicación</Btn></> : <p>Dirección: {c.address ?? '—'}</p>}</>}</Modal>;
+}
+
+/** Todos los clientes en el mapa: verde = ubicado. Tocar un pin muestra sus datos; los que no tienen ubicación se listan abajo para marcarlos. */
+function CustomersMap({ rows, onPick }: { rows: any[]; onPick: (c: any) => void }) {
+  const located = rows.filter((c) => c.lat && c.lng); const missing = rows.filter((c) => !(c.lat && c.lng));
+  const markers = useMemo(() => located.map((c) => ({ lat: Number(c.lat), lng: Number(c.lng), shape: 'dot' as const, color: c.kind === 'PROVISORIO' ? '#d97706' : '#0f766e', title: c.tradeName, popup: `${c.tradeName}\n${c.address ?? 'Sin dirección'}${c.phone ? `\n${c.phone}` : ''}` })), [rows]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <>
+    <div className="row" style={{ margin: '8px 0' }}><Badge tone="green">{located.length} ubicados</Badge><Badge tone={missing.length ? 'amber' : 'gray'}>{missing.length} sin ubicar</Badge><span className="muted">Naranja = cliente provisorio.</span></div>
+    {located.length ? <MapView markers={markers} height={420} fitKey={`c${located.length}`} /> : <p className="muted">Todavía no hay clientes con ubicación. Marcala en el detalle de cada cliente → Datos.</p>}
+    {missing.length > 0 && <><h4 style={{ margin: '14px 0 4px' }}>Sin ubicación (tocá uno para marcarla)</h4><div style={{ maxHeight: 220, overflow: 'auto' }}>{missing.slice(0, 100).map((c) => <button key={c.id} className="prod-btn" style={{ width: '100%', textAlign: 'left' }} onClick={() => onPick(c)}><span><b>{c.tradeName}</b> <span className="muted">{c.address ?? 'Sin dirección'}</span></span></button>)}</div></>}
+  </>;
 }

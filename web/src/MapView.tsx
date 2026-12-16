@@ -6,7 +6,7 @@ import { get } from './api';
 export type MapMarker = { lat: number; lng: number; label?: string; title?: string; color?: string; shape?: 'dot' | 'person' | 'pin'; popup?: string };
 export type MapLine = { points: [number, number][]; color?: string; dashed?: boolean };
 let depot: [number, number] | null | undefined;
-const loadDepot = async (): Promise<[number, number] | null> => { if (depot !== undefined) return depot; try { const c = await get('/org/company'); depot = c?.depotLat && c?.depotLng ? [Number(c.depotLat), Number(c.depotLng)] : null; } catch { depot = null; } return depot; };
+export const loadDepot = async (): Promise<[number, number] | null> => { if (depot !== undefined) return depot; try { const c = await get('/org/company'); depot = c?.depotLat && c?.depotLng ? [Number(c.depotLat), Number(c.depotLng)] : null; } catch { depot = null; } return depot; };
 
 const icon = (m: MapMarker) => {
   const c = m.color ?? '#2563eb';
