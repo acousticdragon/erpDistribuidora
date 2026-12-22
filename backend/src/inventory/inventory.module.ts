@@ -1,5 +1,6 @@
 import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Inject, Injectable, Module, NotFoundException, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
-import { IsIn, IsNumberString, IsOptional, IsString, IsUUID, Length } from 'class-validator';
+import { Type } from 'class-transformer';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsNumberString, IsOptional, IsString, IsUUID, Length, ValidateNested } from 'class-validator';
 import { SQL, and, asc, eq, gt, inArray, sql } from 'drizzle-orm';
 import { DB, Db, Executor } from '../db/db';
 import { branches, quarantineHolds, lotBalances, lots, products, stockBalances, stockMovements, warehouses } from '../db/schema';
@@ -73,6 +74,8 @@ export class InventoryService {
 }
 
 class ReceiptDto { @IsUUID() warehouseId!: string; @IsUUID() productId!: string; @IsNumberString() quantity!: string; @IsOptional() @IsString() lotCode?: string; @IsOptional() @IsString() expiryDate?: string }
+class CountLineDto { @IsUUID() productId!: string; @IsNumberString() counted!: string }
+class CountDto { @IsUUID() warehouseId!: string; @IsOptional() @IsString() @Length(0, 150) reason?: string; @IsArray() @ArrayMinSize(1) @ArrayMaxSize(2000) @ValidateNested({ each: true }) @Type(() => CountLineDto) lines!: CountLineDto[] }
 class AdjustDto { @IsUUID() warehouseId!: string; @IsUUID() productId!: string; @IsNumberString() delta!: string; @IsString() @Length(5, 200, { message: 'Indicá el motivo (mínimo 5 caracteres)' }) reason!: string; @IsOptional() @IsUUID() lotId?: string }
 class TransferDto { @IsUUID() fromWarehouseId!: string; @IsUUID() toWarehouseId!: string; @IsUUID() productId!: string; @IsNumberString() quantity!: string; @IsOptional() @IsUUID() lotId?: string }
 class LotStatusDto { @IsIn(['ACTIVO', 'BLOQUEADO', 'BAJA']) status!: string; @IsString() @Length(5, 200) reason!: string }
@@ -111,6 +114,25 @@ class InventoryController {
     await this.inv.warehouse(this.db, a, b.warehouseId);
     await this.db.transaction(async (tx) => { await this.inv.receive(tx, this.user(a), { ...b, kind: 'INGRESO_MANUAL' }); await this.audit.log(tx, a, { action: 'STOCK_INGRESO', entity: 'product', entityId: b.productId, after: b }); });
     return { ok: true };
+  }
+  /** Toma de inventario: se carga lo contado y el sistema ajusta solo las diferencias (calculadas contra el stock actual, no contra el que se vio al empezar). */
+  @Post('counts') @Requires('inventario.ajustar')
+  async count(@CurrentActor() a: Actor, @Body() b: CountDto) {
+    await this.inv.warehouse(this.db, a, b.warehouseId); const reason = `Toma de inventario${b.reason ? `: ${b.reason}` : ''}`;
+    const prods = await this.db.select().from(products).where(and(eq(products.companyId, a.companyId), inArray(products.id, b.lines.map((l) => l.productId))));
+    if (prods.length !== new Set(b.lines.map((l) => l.productId)).size) throw new BadRequestException('Hay productos inexistentes o repetidos en el conteo');
+    const lotted = prods.filter((p) => p.tracksLots); if (lotted.length) throw new BadRequestException(`Se controlan por lote y se ajustan desde "Ajuste de stock": ${lotted.map((p) => p.name).join(', ')}`);
+    const out: { productId: string; before: string; after: string; delta: string }[] = [];
+    await this.db.transaction(async (tx) => {
+      for (const l of b.lines) {
+        const [bal] = await tx.select({ onHand: stockBalances.onHand }).from(stockBalances).where(and(eq(stockBalances.warehouseId, b.warehouseId), eq(stockBalances.productId, l.productId)));
+        const before = D(bal?.onHand ?? 0); const after = D(l.counted); if (after.lt(0)) throw new BadRequestException('La cantidad contada no puede ser negativa'); const delta = after.minus(before); if (delta.isZero()) continue;
+        await this.inv.move(tx, { warehouseId: b.warehouseId, productId: l.productId, delta: qty3(delta.toString()), kind: 'AJUSTE', reason, userId: a.id, allowNegative: true });
+        out.push({ productId: l.productId, before: before.toString(), after: after.toString(), delta: delta.toString() });
+      }
+      await this.audit.log(tx, a, { action: 'STOCK_CONTEO', entity: 'warehouse', entityId: b.warehouseId, reason, after: { contados: b.lines.length, ajustados: out.length } });
+    });
+    return { counted: b.lines.length, adjusted: out.length, details: out };
   }
   @Post('adjustments') @Requires('inventario.ajustar')
   async adjust(@CurrentActor() a: Actor, @Body() b: AdjustDto) {

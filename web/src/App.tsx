@@ -1,3 +1,4 @@
+import { GlobalSearch } from './GlobalSearch';
 import { PasswordInput } from './PasswordInput';
 import { LocalRecovery } from './LocalRecovery';
 import { useEffect, useState } from 'react';
@@ -20,6 +21,7 @@ import CashPage from './pages/CashPage';
 import Treasury from './pages/Treasury';
 import Accounting from './pages/Accounting';
 import Reports from './pages/Reports';
+import Goals from './pages/Goals';
 import Alerts from './pages/Alerts';
 import Logistics from './pages/Logistics';
 import Admin from './pages/Admin';
@@ -45,6 +47,7 @@ const ROUTES: { icon: string; path: string; label: string; perm: string[]; el: (
   { icon: 'facturacion', path: 'facturacion', label: 'Facturación', perm: ['facturacion.ver'], el: Invoicing, group: 'Finanzas' },
   { icon: 'tesoreria', path: 'tesoreria', label: 'Tesorería', perm: ['tesoreria.ver'], el: Treasury, group: 'Finanzas' },
   { icon: 'contabilidad', path: 'contabilidad', label: 'Contabilidad', perm: ['contabilidad.ver'], el: Accounting, group: 'Finanzas' },
+  { icon: 'metas', path: 'metas', label: 'Metas y comisiones', perm: ['reportes.ver'], el: Goals, group: 'Análisis' },
   { icon: 'reportes', path: 'reportes', label: 'Reportes', perm: ['reportes.ver'], el: Reports, group: 'Análisis' },
   { icon: 'alertas', path: 'alertas', label: 'Alertas y reposición', perm: ['alertas.ver'], el: Alerts, group: 'Análisis' },
   { icon: 'calidad', path: 'calidad', label: 'Calidad y frío', perm: ['calidad.ver'], el: Calidad, group: 'Gestión' },
@@ -86,7 +89,7 @@ function Shell({ me, logout }: { me: Me; logout: () => void }) {
   return <SessionCtx.Provider value={{ me, can, logout }}><div className="shell">
     <header className="top"><button className="menu" onClick={() => setOpen(!open)} aria-label="Menú"><Icon n="menu" size={22} /></button><span className="brand"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden><rect x="2" y="2" width="20" height="20" rx="6" fill="#fff" fillOpacity=".14" /><path d="M12 6 6.5 9v6L12 18l5.5-3V9zM6.5 9 12 12l5.5-3M12 12v6" fill="none" stroke="#fff" strokeWidth="1.6" strokeLinejoin="round" /></svg><b>ERP</b></span>
       <span className={`pill ${online ? 'on' : 'off'}`} title={syncAt ? `Sincronizado a las ${syncAt.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}` : 'Sincronizando…'}>{online ? 'En línea' : 'Sin conexión'}</span>
-      {pending > 0 && <a className="pill warn" href="#/pendientes">{pending} pendiente{pending > 1 ? 's' : ''} de enviar</a>}<span className="grow" /><span className="who">{me.fullName}</span><Btn kind="ghost" className="sm out" onClick={leave}><Icon n="salir" size={16} /> Salir</Btn></header>
+      {pending > 0 && <a className="pill warn" href="#/pendientes">{pending} pendiente{pending > 1 ? 's' : ''} de enviar</a>}<span className="grow" /><GlobalSearch routes={allowed} perms={me.permissions} /><span className="who">{me.fullName}</span><Btn kind="ghost" className="sm out" onClick={leave}><Icon n="salir" size={16} /> Salir</Btn></header>
     <nav className={`side ${open ? 'open' : ''}`} onClick={() => setOpen(false)}>{groups.map((g) => <div key={g}><small>{g}</small>{allowed.filter((r) => r.group === g).map((r) => <a key={r.path} href={`#/${r.path}`} className={r.path === cur.path && !h.startsWith('pendientes') ? 'on' : ''}><i aria-hidden><Icon n={r.icon} /></i>{r.label}</a>)}</div>)}</nav>
     <main><Page /></main></div></SessionCtx.Provider>;
 }

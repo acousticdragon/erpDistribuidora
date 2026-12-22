@@ -8,6 +8,8 @@ import { LocationPicker } from '../LocationPicker';
 import { MapView } from '../MapView';
 export default function Customers() {
   const { can } = useSession(); const [q, setQ] = useState(''); const [form, setForm] = useState<any>(null); const [sel, setSel] = useState<any>(null); const { run, busy } = useAction(); const list = useAsync(() => get(`/customers${qs({ q })}`), [q]); const toast = useToast(); const [view, setView] = useState('lista');
+  // Viene del buscador global (Ctrl+K): abre directo la ficha del cliente elegido.
+  useEffect(() => { const f = () => { const id = sessionStorage.getItem('erp.openCustomer'); if (!id) return; sessionStorage.removeItem('erp.openCustomer'); get('/customers').then((r: any[]) => { const x = r.find((k) => k.id === id); if (x) setSel(x); }).catch(() => {}); }; f(); window.addEventListener('erp:open-customer', f); return () => window.removeEventListener('erp:open-customer', f); }, []);
   // Clientes creados sin conexión que todavía no se enviaron: se muestran arriba, sin código (lo asigna el sistema al sincronizar).
   const [wait, setWait] = useState<any[]>([]); useEffect(() => { const u = async () => setWait((await outboxList()).filter((i) => i.kind === 'HTTP' && i.payload.method === 'POST' && i.payload.path === '/customers')); u(); return onOutboxChange(u); }, []);
   return <Page title="Clientes" actions={can('clientes.gestionar') || can('visitas.registrar') ? <Btn onClick={() => setForm({})}>Nuevo cliente</Btn> : undefined}>

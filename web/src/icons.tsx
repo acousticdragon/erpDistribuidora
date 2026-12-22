@@ -1,6 +1,9 @@
 import type { ReactNode } from 'react';
 /** Íconos de línea propios (24×24, trazo uniforme): sin dependencias y heredan el color del texto. */
 const P: Record<string, ReactNode> = {
+  buscar: <><circle cx="11" cy="11" r="6.5" /><path d="m16 16 5 5" /></>,
+  metas: <><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="4.5" /><circle cx="12" cy="12" r="1" /></>,
+  exportar: <path d="M12 3v12M7 10l5 5 5-5M4 20h16" />,
   inicio: <path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" />,
   vender: <><circle cx="9" cy="20" r="1.3" /><circle cx="18" cy="20" r="1.3" /><path d="M2 3h3l2.4 12.2a1 1 0 0 0 1 .8h9.2a1 1 0 0 0 1-.8L21 7H6" /></>,
   preventa: <><path d="M9 3h6v3H9z" /><path d="M8 4.5H6a1 1 0 0 0-1 1V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V5.5a1 1 0 0 0-1-1h-2" /><path d="M9 12h6M9 16h4" /></>,

@@ -45,8 +45,16 @@ export const Loading = ({ error, loading }: { error?: string | null; loading?: b
 export const Empty = ({ children, hint }: { children: ReactNode; hint?: string }) => <div className="empty"><i aria-hidden><Icon n="vacio" size={26} /></i><b>{children}</b>{hint && <span>{hint}</span>}</div>;
 export const Badge = ({ children, tone = 'gray' }: { children: ReactNode; tone?: 'gray' | 'green' | 'red' | 'amber' | 'blue' }) => <span className={`badge ${tone}`}>{children}</span>;
 export function Table<T>({ rows, cols, empty = 'No hay resultados', onRow }: { rows: T[]; cols: { h: string; r: (x: T) => ReactNode; right?: boolean }[]; empty?: string; onRow?: (x: T) => void }) {
+  const ref = useRef<HTMLTableElement>(null);
+  // Exporta lo que se ve en pantalla (con los filtros aplicados) a un CSV que Excel abre directo (separador ; y acentos).
+  const exportCsv = () => {
+    const t = ref.current; if (!t) return; const cell = (s: string) => `"${s.replace(/\s+/g, ' ').trim().replace(/"/g, '""')}"`;
+    const lines = [...t.querySelectorAll('tr')].map((tr) => [...tr.children].map((c) => cell((c as HTMLElement).innerText ?? c.textContent ?? '')).join(';'));
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+    a.download = `${(location.hash.slice(2).split('/')[0] || 'datos')}-${new Date().toISOString().slice(0, 10)}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  };
   if (!rows.length) return <Empty hint={empty === 'No hay resultados' ? 'Probá cambiar los filtros o la búsqueda.' : undefined}>{empty}</Empty>;
-  return <div className="tbl-wrap"><table className="tbl"><thead><tr>{cols.map((c, i) => <th key={i} className={c.right ? 'r' : ''}>{c.h}</th>)}</tr></thead><tbody>{rows.map((x, i) => <tr key={i} onClick={onRow ? () => onRow(x) : undefined} className={onRow ? 'click' : ''}>{cols.map((c, j) => <td key={j} className={c.right ? 'r' : ''}>{c.r(x)}</td>)}</tr>)}</tbody></table></div>;
+  return <div className="tbl-wrap">{rows.length > 4 && <button type="button" className="tbl-exp" onClick={exportCsv} title="Descargar esta tabla para abrirla en Excel"><Icon n="exportar" size={14} /> Exportar a Excel</button>}<table className="tbl" ref={ref}><thead><tr>{cols.map((c, i) => <th key={i} className={c.right ? 'r' : ''}>{c.h}</th>)}</tr></thead><tbody>{rows.map((x, i) => <tr key={i} onClick={onRow ? () => onRow(x) : undefined} className={onRow ? 'click' : ''}>{cols.map((c, j) => <td key={j} className={c.right ? 'r' : ''}>{c.r(x)}</td>)}</tr>)}</tbody></table></div>;
 }
 export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   useEffect(() => { const f = (e: KeyboardEvent) => e.key === 'Escape' && onClose(); window.addEventListener('keydown', f); return () => window.removeEventListener('keydown', f); }, [onClose]);

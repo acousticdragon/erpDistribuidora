@@ -381,3 +381,9 @@ export const messages = pgTable('messages', {
 export const idempotencyKeys = pgTable('idempotency_keys', { userId: uuid('user_id').notNull(), key: text('key').notNull(), method: text('method').notNull(), path: text('path').notNull(), status: integer('status').notNull(), body: jsonb('body'), createdAt: createdAt() }, (t) => [uniqueIndex('idem_user_key').on(t.userId, t.key)]);
 /** Contador de cambios de la empresa: sube con cada modificación. Los dispositivos lo consultan para saber cuándo volver a leer los datos compartidos. */
 export const companyRevisions = pgTable('company_revisions', { companyId: uuid('company_id').primaryKey(), rev: integer('rev').notNull().default(0), updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`now()`) });
+
+/** Meta de venta y comisión de cada vendedor por mes (month = AAAA-MM). */
+export const sellerGoals = pgTable('seller_goals', {
+  id: id(), companyId: uuid('company_id').notNull().references(() => companies.id), userId: uuid('user_id').notNull().references(() => users.id), month: text('month').notNull(),
+  targetAmount: money('target_amount').notNull().default('0'), commissionPct: numeric('commission_pct', { precision: 5, scale: 2 }).notNull().default('0'), updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [uniqueIndex('seller_goals_user_month').on(t.userId, t.month)]);

@@ -153,7 +153,7 @@ async function refresh(force = true) {
   if (S.loading) return; S.loading = true; render();
   let rev = null; try { rev = (await api('GET', '/sync/rev')).rev; } catch { /* sin señal */ }
   const stale = force || (rev !== null && (rev !== uget('rev', null) || Date.now() - uget('at', 0) > 6 * 3600e3));
-  if (stale) { await Promise.all([...roles().map(loadRun), can('pedidos.tomar') ? loadCatalog() : null, loadCustomers(), loadProducts()]); if (rev !== null && !S.offline) { uset('rev', rev); uset('at', Date.now()); } }
+  if (stale) { await Promise.all([...roles().map(loadRun), can('pedidos.tomar') ? loadCatalog() : null, loadCustomers(), loadProducts(), loadGoal()]); if (rev !== null && !S.offline) { uset('rev', rev); uset('at', Date.now()); } }
   await flush(); S.loading = false; render();
 }
 
@@ -202,8 +202,13 @@ function runBar(run, kind) {
   const close = run.status === 'EN_CURSO' ? `<button data-a="close" ${blocked ? 'disabled' : ''} style="width:100%">${kind === 'PREVENTA' ? 'Terminar jornada' : 'Cerrar reparto'}</button>` : '';
   return runPicker(kind, run) + `<div class="c"><div class="r"><div class="g"><span class="t">${esc(run.route)}</span><div class="m">${run.status.replace('_', ' ').toLowerCase()} · ${progress(run)}</div></div><button class="s z ib" data-a="map">${MAPICON} Mapa</button></div>${start || close ? '<div style="height:8px"></div>' + start + close : ''}${run.status === 'EN_CURSO' ? `<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:auto" data-a="share" ${S.share ? 'checked' : ''}> Compartir mi ubicación (cada 2 min)</label>` : ''}</div>`;
 }
+async function loadGoal() { if (!can('ventas.ver_propias')) return; try { uset('goal', await api('GET', '/goals/mine')); } catch { /* sin señal: se muestra la última */ } }
+function goalBar() {
+  const g = uget('goal', null); if (!g || !Number(g.target)) return '';
+  return `<div class="c"><div class="r"><div class="g"><span class="t">Mi meta del mes</span><div class="m">${money(g.sold)} de ${money(g.target)}${Number(g.commissionPct) ? ` · comisión estimada ${money(g.commission)}` : ''}</div></div><span class="tag ${g.progress >= 100 ? 'ok' : ''}">${g.progress}%</span></div><div style="height:8px;background:#e5e9ee;border-radius:99px;margin-top:8px;overflow:hidden"><div style="height:100%;width:${Math.min(100, g.progress)}%;background:#0f766e"></div></div></div>`;
+}
 function preventa(run) {
-  return runBar(run, 'PREVENTA') + nextBanner(run, 'PREVENTA') + run.stops.map((s, i) => `<div class="c"><div class="r"><div class="g"><span class="t">${i + 1}. ${esc(s.customer)}</span><div class="m">${esc(s.address || 'Sin dirección')}</div></div><span class="tag ${s.hasOrder ? 'ok' : ''}">${s.hasOrder ? 'con pedido' : 'sin pedido'}</span></div>${run.status === 'EN_CURSO' ? `<div class="r" style="margin-top:8px"><button class="g" data-a="order" data-i="${i}">${s.hasOrder ? 'Otro pedido' : 'Tomar pedido'}</button>${s.status === 'PENDIENTE' ? `<button class="s" data-a="visit" data-i="${i}">Sin pedido…</button>` : ''}</div>` : ''}${orderBtns(run, s, i)}</div>`).join('');
+  return goalBar() + runBar(run, 'PREVENTA') + nextBanner(run, 'PREVENTA') + run.stops.map((s, i) => `<div class="c"><div class="r"><div class="g"><span class="t">${i + 1}. ${esc(s.customer)}</span><div class="m">${esc(s.address || 'Sin dirección')}</div></div><span class="tag ${s.hasOrder ? 'ok' : ''}">${s.hasOrder ? 'con pedido' : 'sin pedido'}</span></div>${run.status === 'EN_CURSO' ? `<div class="r" style="margin-top:8px"><button class="g" data-a="order" data-i="${i}">${s.hasOrder ? 'Otro pedido' : 'Tomar pedido'}</button>${s.status === 'PENDIENTE' ? `<button class="s" data-a="visit" data-i="${i}">Sin pedido…</button>` : ''}</div>` : ''}${orderBtns(run, s, i)}</div>`).join('');
 }
 function reparto(run) {
   let h = runBar(run, 'REPARTO') + nextBanner(run, 'REPARTO');

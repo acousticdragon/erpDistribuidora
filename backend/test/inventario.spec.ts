@@ -84,4 +84,14 @@ describe('Stock, lotes y FEFO', () => {
     expect((await encargado('POST', '/inventory/receipts', { warehouseId: wx.id, productId: soda.id, quantity: '1' })).status).toBe(403);
     expect((ok(await encargado('GET', '/inventory/stock')) as any[]).every((r) => r.warehouseId !== wx.id)).toBe(true);
   });
+  it('toma de inventario: ajusta solo las diferencias, rechaza lotes y negativos, y queda en el historial', async () => {
+    const antes = await stock(w1, soda);
+    const r = ok(await admin('POST', '/inventory/counts', { warehouseId: w1.id, reason: 'mensual', lines: [{ productId: soda.id, counted: String(antes - 4) }] })) as any;
+    expect(r.adjusted).toBe(1); expect(await stock(w1, soda)).toBe(antes - 4);
+    const igual = ok(await admin('POST', '/inventory/counts', { warehouseId: w1.id, lines: [{ productId: soda.id, counted: String(antes - 4) }] })) as any; expect(igual.adjusted).toBe(0);
+    expect((ok(await admin('GET', `/inventory/movements?productId=${soda.id}`)) as any[]).some((m) => m.kind === 'AJUSTE' && String(m.reason).startsWith('Toma de inventario: mensual'))).toBe(true);
+    expect((await admin('POST', '/inventory/counts', { warehouseId: w1.id, lines: [{ productId: ham.id, counted: '1' }] })).status).toBe(400);
+    expect((await admin('POST', '/inventory/counts', { warehouseId: w1.id, lines: [{ productId: soda.id, counted: '-1' }] })).status).toBe(400); expect(await stock(w1, soda)).toBe(antes - 4);
+    expect((await admin('POST', '/inventory/counts', { warehouseId: w1.id, lines: [] })).status).toBe(400);
+  });
 });

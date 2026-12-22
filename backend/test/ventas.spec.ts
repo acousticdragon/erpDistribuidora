@@ -177,4 +177,14 @@ describe('Logística', () => {
     ok(await admin('POST', `/sales/${s2.id}/cancel`, { reason: 'Todo junto', lines: [{ lineId: s2.lines[0]?.id ?? ok(await admin('GET', `/sales/${s2.id}`)).lines[0].id, quantity: '4' }] }));
     expect(ok(await admin('GET', `/sales/${s2.id}`)).status).toBe('ANULADA'); expect(await stock(pn)).toBe(10);
   });
+  it('metas y comisiones: el vendido neto del mes sale de las ventas no anuladas de cada vendedor', async () => {
+    const month = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' }).slice(0, 7);
+    const cajeroUser = (ok(await admin('GET', '/users')) as any[]).find((u) => u.username === 'cajero');
+    ok(await admin('PUT', '/goals', { userId: cajeroUser.id, month, targetAmount: '1000000', commissionPct: '2.5' }));
+    const filas = ok(await admin('GET', `/goals?month=${month}`)) as any[]; const f = filas.find((x) => x.userId === cajeroUser.id);
+    expect(f).toBeTruthy(); expect(Number(f.sold)).toBeGreaterThan(0); expect(Number(f.commission)).toBeCloseTo(Number(f.sold) * 0.025, 1); expect(f.progress).toBeGreaterThan(0);
+    const mia = ok(await cajero('GET', `/goals/mine?month=${month}`)) as any; expect(mia.userId).toBe(cajeroUser.id); expect(mia.target).toBe('1000000.00');
+    expect((await cajero('GET', `/goals?month=${month}`)).status).toBe(403); expect((await cajero('PUT', '/goals', { userId: cajeroUser.id, month, targetAmount: '1' })).status).toBe(403);
+    expect((await admin('PUT', '/goals', { userId: cajeroUser.id, month: '2026-13', targetAmount: '1' })).status).toBe(400); expect((await admin('PUT', '/goals', { userId: cajeroUser.id, month, targetAmount: '1', commissionPct: '150' })).status).toBe(400);
+  });
 });

@@ -60,7 +60,7 @@ class CashController {
   @Get('sessions') @Requires('cajas.supervisar')
   async list(@CurrentActor() a: Actor, @Query('status') status?: string) {
     const sc = branchScope(a); const c = [eq(branches.companyId, a.companyId)]; if (status) c.push(eq(cashSessions.status, status)); if (sc) c.push(inArray(pointsOfSale.branchId, sc.length ? sc : [NIL]));
-    return this.db.select({ id: cashSessions.id, register: cashRegisters.name, openedAt: cashSessions.openedAt, status: cashSessions.status, openingAmount: cashSessions.openingAmount, difference: cashSessions.difference, openedById: cashSessions.openedById })
+    return this.db.select({ id: cashSessions.id, register: cashRegisters.name, openedAt: cashSessions.openedAt, status: cashSessions.status, openingAmount: cashSessions.openingAmount, difference: cashSessions.difference, openedById: cashSessions.openedById, closedAt: cashSessions.closedAt, countedAmount: cashSessions.countedAmount, expectedAmount: cashSessions.expectedAmount, closeNote: cashSessions.closeNote })
       .from(cashSessions).innerJoin(cashRegisters, eq(cashRegisters.id, cashSessions.cashRegisterId)).innerJoin(pointsOfSale, eq(pointsOfSale.id, cashRegisters.pointOfSaleId)).innerJoin(branches, eq(branches.id, pointsOfSale.branchId)).where(and(...c)).orderBy(desc(cashSessions.openedAt)).limit(100);
   }
   @Get('sessions/:id') @Requires('cajas.operar')

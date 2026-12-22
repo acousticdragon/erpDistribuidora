@@ -5,7 +5,7 @@ import { Badge, Btn, Card, Field, Loading, Modal, Page, Table, useAction, useAsy
 import { money } from '../format';
 import { shrinkImage } from '../image';
 export default function Products() {
-  const { can } = useSession(); const [q, setQ] = useState(''); const [form, setForm] = useState<any>(null); const { run, busy } = useAction(); const list = useAsync(() => get(`/products${qs({ q })}`), [q]);
+  const { can } = useSession(); const [q, setQ] = useState(() => { const v = sessionStorage.getItem('erp.prodQ'); if (v) sessionStorage.removeItem('erp.prodQ'); return v ?? ''; }); const [form, setForm] = useState<any>(null); const { run, busy } = useAction(); const list = useAsync(() => get(`/products${qs({ q })}`), [q]);
   const set = (k: string, v: any) => setForm({ ...form, [k]: v });
   const save = () => run(async () => { const f = { ...form }; for (const k of Object.keys(f)) if (f[k] === '') delete f[k]; if (f.scalePlu) f.scalePlu = Number(f.scalePlu); if (f.id) { const { id, code, ...rest } = f; await patch(`/products/${id}`, Object.fromEntries(Object.entries(rest).filter(([k]) => ['name', 'barcode', 'price', 'cost', 'minStock', 'active', 'vatRate', 'storage', 'scalePlu'].includes(k)))); } else await post('/products', f); setForm(null); list.reload(); }, 'Producto guardado');
   return <Page title="Productos" actions={can('productos.gestionar') ? <Btn onClick={() => setForm({ soldByWeight: false, tracksLots: false, storage: 'AMBIENTE', vatRate: '21' })}>Nuevo producto</Btn> : undefined}>
