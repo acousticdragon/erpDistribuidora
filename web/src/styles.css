@@ -55,3 +55,12 @@ input[inputmode=decimal],input[inputmode=numeric] { font-variant-numeric:tabular
 /* Pulido visual: filas clickeables con foco, tarjetas de venta y estados */
 .tbl tr.click { transition:background .1s; } .pos > div > .card:first-child { padding-bottom:6px; } .prod-btn { transition:border-color .1s, background .1s; } .prod-btn.on { border-color:var(--brand2); background:var(--brand-soft); }
 .card > .tbl-wrap:only-child .tbl th:first-child { border-left:0; } .card > .tbl-wrap:only-child .tbl th:last-child { border-right:0; }
+
+/* Exportar tabla a Excel */
+.tbl-exp { display:flex; align-items:center; gap:6px; margin:0 0 6px auto; padding:5px 10px; font-size:.78rem; font-weight:600; color:var(--mut); background:transparent; border:1px solid var(--line); border-radius:8px; cursor:pointer; } .tbl-exp:hover { color:var(--ink, #111); border-color:var(--mut); background:#fff; }
+/* Buscador global (Ctrl+K) */
+.gs-btn { display:inline-flex; align-items:center; gap:8px; margin-left:12px; padding:6px 10px; border-radius:9px; border:1px solid rgba(255,255,255,.28); background:rgba(255,255,255,.12); color:#fff; font:inherit; font-size:.85rem; cursor:pointer; } .gs-btn:hover { background:rgba(255,255,255,.2); } .gs-btn kbd { font:600 .68rem system-ui; padding:1px 6px; border-radius:5px; background:rgba(255,255,255,.2); }
+.gs-bg { align-items:flex-start; padding-top:12vh; } .gs { width:min(620px,94vw); background:#fff; border-radius:14px; box-shadow:0 20px 60px #0004; overflow:hidden; } .gs > input { width:100%; height:52px; border:0; border-bottom:1px solid var(--line); border-radius:0; padding:0 18px; font-size:1.05rem; outline:0; box-shadow:none; }
+.gs-list { max-height:52vh; overflow:auto; padding:6px; } .gs-list button { display:flex; align-items:center; gap:10px; width:100%; text-align:left; padding:9px 12px; border:0; background:transparent; border-radius:9px; font:inherit; cursor:pointer; } .gs-list button.on { background:var(--green-soft, #e6f4f1); } .gs-list .muted { margin-left:auto; font-size:.8rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:45%; }
+.gs-k { font-size:.68rem; font-weight:700; padding:2px 8px; border-radius:99px; background:#eef2f5; color:#475569; min-width:64px; text-align:center; } .gs-k.Cliente { background:#e0f2fe; color:#075985; } .gs-k.Producto { background:#fef3c7; color:#92400e; } .gs-f { padding:8px 14px; border-top:1px solid var(--line); font-size:.76rem; }
+@media (max-width:760px) { .gs-btn span, .gs-btn kbd { display:none; } .gs-btn { margin-left:6px; } }
