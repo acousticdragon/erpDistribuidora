@@ -35,7 +35,7 @@ import { DashboardModule } from './dashboard/dashboard.module';
 
 @Global() @Module({ providers: [dbProvider], exports: [DB] }) class DbModule {}
 const webDist = process.env.WEB_DIST ?? join(__dirname, '..', '..', 'web', 'dist');
-const statics = existsSync(webDist) ? [ServeStaticModule.forRoot({ rootPath: webDist, exclude: ['/api/(.*)'] })] : [];
+const statics = existsSync(webDist) ? [ServeStaticModule.forRoot({ rootPath: webDist, exclude: ['/api{/*path}'] })] : [];
 
 @Module({
   imports: [
