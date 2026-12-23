@@ -1,6 +1,10 @@
 import { boot } from './harness';
 import { ean13Check } from '../src/scale/scale.module';
 import { InventoryService } from '../src/inventory/inventory.module';
+import { DB } from '../src/db/db';
+import { syncNewPermissions } from '../src/db/sync-permissions';
+import { permissions, rolePermissions, roles, userRoles } from '../src/db/schema';
+import { eq } from 'drizzle-orm';
 type Ctx = Awaited<ReturnType<typeof boot>>;
 let c: Ctx; let admin: ReturnType<Ctx['call']>, encargado: ReturnType<Ctx['call']>;
 let b: any, w1: any, w2: any, ham: any, soda: any;
@@ -93,5 +97,38 @@ describe('Stock, lotes y FEFO', () => {
     expect((await admin('POST', '/inventory/counts', { warehouseId: w1.id, lines: [{ productId: ham.id, counted: '1' }] })).status).toBe(400);
     expect((await admin('POST', '/inventory/counts', { warehouseId: w1.id, lines: [{ productId: soda.id, counted: '-1' }] })).status).toBe(400); expect(await stock(w1, soda)).toBe(antes - 4);
     expect((await admin('POST', '/inventory/counts', { warehouseId: w1.id, lines: [] })).status).toBe(400);
+  });
+  it('actualización masiva de precios: vista previa sin tocar, redondeo, aplicar y validaciones', async () => {
+    const antes = Number((ok(await admin('GET', '/products')) as any[]).find((x) => x.id === soda.id).price);
+    const v = ok(await admin('POST', '/products/bulk-price', { percent: 10, round: 10, preview: true }), 201) as any;
+    expect(v.applied).toBe(false); expect(v.count).toBeGreaterThan(0);
+    expect(Number((ok(await admin('GET', '/products')) as any[]).find((x) => x.id === soda.id).price)).toBe(antes);
+    const ch = v.changes.find((x: any) => x.id === soda.id); expect(Number(ch.after) % 10).toBe(0); expect(Math.abs(Number(ch.after) - antes * 1.1)).toBeLessThanOrEqual(5);
+    const r = ok(await admin('POST', '/products/bulk-price', { percent: 10, round: 10 }), 201) as any; expect(r.applied).toBe(true);
+    expect(Number((ok(await admin('GET', '/products')) as any[]).find((x) => x.id === soda.id).price)).toBe(Number(ch.after));
+    expect((await admin('POST', '/products/bulk-price', { percent: 0 })).status).toBe(400);
+    expect((await admin('POST', '/products/bulk-price', { percent: 900 })).status).toBe(400);
+    expect((ok(await admin('GET', '/audit?action=PRECIOS_MASIVOS')) as any[]).length).toBeGreaterThan(0);
+  });
+  it('cambiar precios y costos exige permiso propio: el depósito no puede; existe el rol Administrativo', async () => {
+    expect((await encargado('POST', '/products/bulk-price', { percent: 5, preview: true })).status).toBe(403);
+    expect((await encargado('PATCH', `/products/${soda.id}`, { price: '9999' })).status).toBe(403);
+    const roles = ok(await admin('GET', '/users/roles')) as any[]; const adm = roles.find((r) => r.name === 'Administrativo'); expect(adm).toBeTruthy();
+    ok(await admin('POST', '/users', { username: 'administ', fullName: 'Administrativo', password: 'clave-larga-123', roleIds: [adm.id], branchIds: [b.id] }), 201);
+    const ad = c.call(await c.login('administ', 'clave-larga-123'));
+    expect((await ad('POST', '/products/bulk-price', { percent: 5, preview: true })).status).toBe(201);
+    expect((await ad('PATCH', `/products/${soda.id}`, { price: '5000' })).status).toBe(200);
+    const visto = ok(await encargado('GET', '/products')) as any[]; expect(visto.every((x) => x.cost === undefined)).toBe(true);
+  });
+  it('al actualizar un sistema ya instalado se crean el permiso nuevo y el rol Administrativo, y lo heredan los jefes', async () => {
+    const db: any = c.app.get(DB);
+    const [pm] = await db.select().from(permissions).where(eq(permissions.code, 'productos.cambiar_precios'));
+    await db.delete(rolePermissions).where(eq(rolePermissions.permissionId, pm.id)); await db.delete(permissions).where(eq(permissions.id, pm.id));
+    const [ro] = await db.select().from(roles).where(eq(roles.name, 'Administrativo')); await db.delete(userRoles).where(eq(userRoles.roleId, ro.id)); await db.delete(roles).where(eq(roles.id, ro.id));
+    expect((ok(await admin('GET', '/users/roles')) as any[]).some((r) => r.name === 'Administrativo')).toBe(false);
+    await syncNewPermissions(db);
+    const rs = ok(await admin('GET', '/users/roles')) as any[]; expect(rs.some((r) => r.name === 'Administrativo')).toBe(true);
+    const [pm2] = await db.select().from(permissions).where(eq(permissions.code, 'productos.cambiar_precios')); expect(pm2).toBeTruthy();
+    const dado = await db.select().from(rolePermissions).where(eq(rolePermissions.permissionId, pm2.id)); expect(dado.length).toBeGreaterThanOrEqual(3);
   });
 });

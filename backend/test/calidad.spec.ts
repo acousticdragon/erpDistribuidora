@@ -5,7 +5,7 @@ type Ctx = Awaited<ReturnType<typeof boot>>;
 let c: Ctx; let admin: ReturnType<Ctx['call']>; let chofer: ReturnType<Ctx['call']>; let enc: ReturnType<Ctx['call']>; let cajero: ReturnType<Ctx['call']>;
 let b: any, w: any, pos: any, reg: any, sup: any, yogur: any, queso: any, cli: any, cam: any;
 const ok = (r: { status: number; body: any }, s?: number) => { if (s ? r.status !== s : r.status !== 200 && r.status !== 201) throw new Error(`esperaba ${s ?? '2xx'}, llegó ${r.status}: ${JSON.stringify(r.body)}`); return r.body; };
-const day = (n: number) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+const day = (n: number) => new Date(Date.now() + n * 864e5).toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
 const recv = (n: string, p: any, qty: string, lotCode: string, exp: string, temperature?: string) => admin('POST', '/purchase-receipts', { supplierId: sup.id, warehouseId: w.id, docType: 'REMITO', docNumber: n, docDate: day(0), vatTotal: '0', lines: [{ productId: p.id, quantity: qty, unitCost: '1000', lotCode, expiryDate: exp, temperature }] });
 const lotOf = async (code: string) => (ok(await admin('GET', `/quality/trace?q=${code}`)) as any[]).find((l) => l.lotCode === code);
 
